@@ -21,6 +21,9 @@ DEFAULTS = {
     "project/last_dir": "",          # where projects were last saved / opened
     "export/out_dir": "",            # default output folder for project exports ("" = next to the project)
     "export/loudnorm": False,        # even out loudness on project export
+    "mcp/enabled": False,            # AI control (MCP server): off until the user turns it on
+    "mcp/port": 47615,               # local port (127.0.0.1 only)
+    "mcp/token": "",                 # access key; made when AI control is first turned on
 }
 
 PREVIEW_SIZES = {"fast": 854, "balanced": 1280, "best": 1920}

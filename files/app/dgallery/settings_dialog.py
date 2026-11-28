@@ -24,7 +24,7 @@ class _Bridge(QObject):
 class SettingsDialog(QDialog):
     cacheCleared = Signal(str)        # "photos" | "videos"
 
-    def __init__(self, parent=None, gl_available: bool = True):
+    def __init__(self, parent=None, gl_available: bool = True, page: str | None = None):
         super().__init__(parent)
         self.setWindowTitle("Settings")
         self.setMinimumWidth(560)
@@ -35,6 +35,10 @@ class SettingsDialog(QDialog):
         tabs.addTab(self._shortcuts_tab(), "Shortcuts")
         tabs.addTab(self._performance_tab(gl_available), "Performance")
         tabs.addTab(self._export_tab(), "Export")
+        tabs.addTab(self._ai_tab(), "AI control")
+        for i in range(tabs.count()):
+            if tabs.tabText(i) == page:
+                tabs.setCurrentIndex(i)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.button(QDialogButtonBox.Ok).setToolTip("Save these settings")
         buttons.button(QDialogButtonBox.Cancel).setToolTip("Close without changing anything")
@@ -287,6 +291,121 @@ class SettingsDialog(QDialog):
     def _show_detected(self, _found):
         self.lbl_detected.setText(self._detected_text())
 
+    # ------------------------------------------------------------------ AI control (MCP)
+    def _ai_tab(self):
+        from .mcp_server import DEFAULT_PORT, new_token
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        g = QGroupBox("AI control (MCP)")
+        gl = QVBoxLayout(g)
+        info = QLabel("Lets AI apps on this computer, such as Claude Desktop, look at what's open in Desktop "
+                      "Gallery: the video project, its clips, the media in your gallery folder and the preview.\n\n"
+                      "In this version AI apps can only look. They can't change, save, export or delete anything. "
+                      "Only apps you give the access key to can connect, and only from this PC.")
+        info.setWordWrap(True)
+        gl.addWidget(info)
+        self.chk_mcp = QCheckBox("Allow AI apps to connect")
+        self.chk_mcp.setChecked(self.s.get("mcp/enabled"))
+        self.chk_mcp.setToolTip("Off by default. When on, a small server runs inside the app that only programs\n"
+                                "on this PC can reach, and only with the access key below.")
+        gl.addWidget(self.chk_mcp)
+        f = QFormLayout()
+        self.sp_port = QSpinBox()
+        self.sp_port.setRange(1024, 65535)
+        self.sp_port.setValue(self.s.get("mcp/port") or DEFAULT_PORT)
+        self.sp_port.setToolTip(f"The local port the AI apps connect to (default {DEFAULT_PORT}).\n"
+                                "Only change it if another program already uses it, then copy the setup again.")
+        f.addRow("Port:", self.sp_port)
+        gl.addLayout(f)
+        lay.addWidget(g)
+
+        g = QGroupBox("Access key")
+        gl = QVBoxLayout(g)
+        if not self.s.get("mcp/token"):
+            self.s.set("mcp/token", new_token())
+        self.ed_key = QLineEdit(self.s.get("mcp/token"))
+        self.ed_key.setReadOnly(True)
+        self.ed_key.setCursorPosition(0)
+        self.ed_key.setEchoMode(QLineEdit.Password)
+        self.ed_key.setToolTip("AI apps must send this key with every request. Treat it like a password.")
+        b_show = QPushButton("Show"); b_show.setCheckable(True)
+        b_show.setToolTip("Show or hide the access key")
+        b_show.toggled.connect(lambda on: (self.ed_key.setEchoMode(QLineEdit.Normal if on else QLineEdit.Password),
+                                           b_show.setText("Hide" if on else "Show")))
+        b_new = QPushButton("New key")
+        b_new.setToolTip("Make a new access key straight away. Every AI app using the old key is disconnected\n"
+                         "and needs the new setup.")
+        b_new.clicked.connect(self._new_key)
+        row = QHBoxLayout(); row.addWidget(self.ed_key, 1); row.addWidget(b_show); row.addWidget(b_new)
+        gl.addLayout(row)
+        note = QLabel("Anyone with this key and access to this PC could read what's open in the app. "
+                      "If it may have leaked, make a new one.")
+        note.setWordWrap(True); theme.style(note, "color:@dim;")
+        gl.addWidget(note)
+        lay.addWidget(g)
+
+        g = QGroupBox("Connect an AI app")
+        gl = QVBoxLayout(g)
+        b_cd = QPushButton("Copy setup for Claude Desktop")
+        b_cd.setToolTip("Copies the entry for Claude Desktop's claude_desktop_config.json (with the access key)")
+        b_cd.clicked.connect(self._copy_claude)
+        b_http = QPushButton("Copy setup for other AI apps")
+        b_http.setToolTip("Copies the address and header for AI apps that connect to MCP servers over HTTP")
+        b_http.clicked.connect(self._copy_http)
+        row = QHBoxLayout(); row.addWidget(b_cd); row.addWidget(b_http); row.addStretch(1)
+        gl.addLayout(row)
+        how = QLabel("Claude Desktop: Settings > Developer > Edit Config, paste the copied text into "
+                     "claude_desktop_config.json (if it already has \"mcpServers\", add just the "
+                     "\"desktop-gallery\" part), save, then restart Claude Desktop. Desktop Gallery must be "
+                     "running with AI control on.")
+        how.setWordWrap(True); theme.style(how, "color:@dim;")
+        gl.addWidget(how)
+        self.lbl_copied = QLabel("")
+        theme.style(self.lbl_copied, "color:@accent;")
+        gl.addWidget(self.lbl_copied)
+        lay.addWidget(g)
+
+        row = QHBoxLayout()
+        self.lbl_mcp_status = QLabel(self._mcp_status())
+        b_log = QPushButton("Activity log…")
+        b_log.setToolTip("Every tool AI apps used, and every refused connection attempt")
+        b_log.clicked.connect(lambda: self.parent().mcp.show_log() if hasattr(self.parent(), "mcp") else None)
+        row.addWidget(self.lbl_mcp_status, 1); row.addWidget(b_log)
+        lay.addLayout(row)
+        lay.addStretch(1)
+        return w
+
+    def _mcp_status(self) -> str:
+        mcp = getattr(self.parent(), "mcp", None)
+        if mcp is None or not mcp.server.running:
+            err = mcp.server.error if mcp is not None else ""
+            return f"Status: off. {err}" if err else "Status: off"
+        clients = mcp.server.connected_clients()
+        return (f"Status: on, port {mcp.server.port}" + (f". Connected: {', '.join(clients)}" if clients else "")
+                + (" (paused)" if mcp.server.paused else ""))
+
+    def _new_key(self):
+        from .mcp_server import new_token
+        self.s.set("mcp/token", new_token())
+        self.ed_key.setText(self.s.get("mcp/token"))
+        self.ed_key.setCursorPosition(0)
+        mcp = getattr(self.parent(), "mcp", None)
+        if mcp is not None:
+            mcp.apply_settings()           # restarts with the new key if it's running
+        self.lbl_copied.setText("New key made. Copy the setup again for your AI apps.")
+
+    def _copy_claude(self):
+        from PySide6.QtWidgets import QApplication
+        from .mcp_ui import claude_desktop_config
+        QApplication.clipboard().setText(claude_desktop_config(self.sp_port.value(), self.ed_key.text()))
+        self.lbl_copied.setText("Copied the Claude Desktop setup. It contains the access key: don't share it.")
+
+    def _copy_http(self):
+        from PySide6.QtWidgets import QApplication
+        from .mcp_ui import http_client_config
+        QApplication.clipboard().setText(http_client_config(self.sp_port.value(), self.ed_key.text()))
+        self.lbl_copied.setText("Copied the address and header. They contain the access key: don't share them.")
+
     # ------------------------------------------------------------------ save
     def _save(self):
         d = self.ed_dir.text().strip()
@@ -312,4 +431,6 @@ class SettingsDialog(QDialog):
         self.s.set("export/encoder", self.cmb_enc.currentData())
         self.s.set("export/hw_decode", self.chk_exp_hw.isChecked())
         self.s.set("export/hdr", self.cmb_hdr.currentData())
+        self.s.set("mcp/enabled", self.chk_mcp.isChecked())
+        self.s.set("mcp/port", self.sp_port.value())
         self.accept()

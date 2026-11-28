@@ -207,7 +207,9 @@ class MainWindow(QMainWindow):
         b_settings.setToolTip("Settings: theme, cache folder, GPU acceleration, export options (Ctrl+,)")
         b_settings.setAutoRaise(True)
         b_settings.clicked.connect(self.open_settings)
-        tl.addWidget(self.tabbar); tl.addStretch(1); tl.addWidget(b_settings)
+        from .mcp_ui import McpController
+        self.mcp = McpController(self)          # AI control (MCP): off unless turned on in Settings
+        tl.addWidget(self.tabbar); tl.addStretch(1); tl.addWidget(self.mcp.button); tl.addWidget(b_settings)
 
         central = QWidget()
         cl = QVBoxLayout(central); cl.setContentsMargins(0, 0, 0, 0); cl.setSpacing(0)
@@ -320,14 +322,15 @@ class MainWindow(QMainWindow):
         return None, None
 
     # ------------------------------------------------------------ settings
-    def open_settings(self):
+    def open_settings(self, page: str | None = None):
         from .canvas import gpu_drawing_available
         from .settings_dialog import SettingsDialog
         from .settings import settings
         from . import cache
-        dlg = SettingsDialog(self, gl_available=gpu_drawing_available())
+        dlg = SettingsDialog(self, gl_available=gpu_drawing_available(), page=page)
         dlg.cacheCleared.connect(self._cache_cleared)
         if dlg.exec():
+            self.mcp.apply_settings()
             self.loader.pool.setMaxThreadCount(settings().thumb_threads())
             cache.enforce_limit_in_background()
             theme.apply()
@@ -755,6 +758,7 @@ class MainWindow(QMainWindow):
         self.viewer.stop_media()
         self.video_editor.shutdown()
         self.photo_editor.shutdown()
+        self.mcp.shutdown()
         self.project_editor.shutdown()
         self.scanner.shutdown()
         self.loader.pool.clear()

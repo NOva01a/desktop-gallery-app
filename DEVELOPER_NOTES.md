@@ -94,7 +94,18 @@ Not yet verified on real Windows hardware: GPU encoders (NVENC, Quick Sync, AMF)
 - Lossless trim (stream copy on keyframes).
 
 ## Repository and builds
-- The repository root is the setup folder: `Install Desktop Gallery.bat`, `requirements.txt`, the docs and `files\`. `VERSION` holds the current version number.
-- `tools/smoke_test.py` imports every module and checks the core project operations (place, split, speed, delete with ripple, save → load). Run it before committing: `python tools/smoke_test.py`.
-- `.github/workflows/build.yml` runs the smoke test on Windows for every push and uploads `Desktop Gallery Setup v<VERSION>.zip` to the run (Actions tab → run → Artifacts). Pushing a tag `v<VERSION>` (e.g. `v0.6.3`) also publishes a GitHub Release with the zip attached. Bump `VERSION` before tagging.
+- The repository root is the setup folder: `Install Desktop Gallery.bat`, `requirements.txt`, the docs and `files\`. The version number is `__version__` in `files/app/dgallery/__init__.py`.
+- `tools/smoke_test.py` imports every module and checks the core project operations (place, split, speed, delete with ripple, save → load). `tools/mcp_test.py` runs the main window offscreen and tests AI control end to end through `mcp_bridge.py`, plus hostile requests. Run both before committing.
+- `.github/workflows/build.yml` runs both tests on Windows for every push and uploads `Desktop Gallery Setup v<version>.zip` to the run (Actions tab → run → Artifacts). Pushing a tag `v<version>` (e.g. `v0.7.0`) also publishes a GitHub Release with the zip attached. Bump `__version__` before tagging.
 - `.gitattributes` keeps `.bat` files at CRLF line endings.
+
+## AI control (MCP)
+- **Files:** `mcp_server.py` (transport, safety checks, sessions, activity log), `mcp_tools.py` (the tools), `mcp_ui.py` (controller, top-bar button, activity log window, client setup text), `settings_dialog._ai_tab`, and `files/app/mcp_bridge.py` (stdio ↔ HTTP for Claude Desktop, run with the bundled `python.exe`). Settings keys: `mcp/enabled` (default off), `mcp/port` (47615), `mcp/token`.
+- **No MCP SDK on purpose.** The official `mcp` package needs `pydantic-core` (compiled, possibly blocked by Smart App Control) and a web framework. The server is `http.server` + JSON-RPC: Streamable HTTP with plain JSON replies (no SSE stream, GET → 405). Protocol versions 2024-11-05 … 2025-11-25. Sessions via `Mcp-Session-Id`.
+- **Request checks, in order** (`McpHandler._check_request`): loopback client → Host is `127.0.0.1:<port>`/`localhost:<port>` (DNS rebinding) → no foreign `Origin`, no cross-site `Sec-Fetch-Site` → path `/mcp` → not locked → bearer key (`hmac.compare_digest`; 10 failures/min lock for 60 s) → rate limit (240/min) → protocol version. POST bodies: `application/json` only (so plain HTML forms can't post), ≤ 1 MB, one message (no batches). No CORS headers ever.
+- **Binding:** `127.0.0.1` only; `allow_reuse_address = False` and `SO_EXCLUSIVEADDRUSE` on Windows so no other program can bind the same port.
+- **Threads:** tools never run on the server thread. `_MainThread.call` hands them to the Qt main thread through a queued signal and waits (15 s timeout). Never touch Qt objects in `McpServer` methods that run on the network thread.
+- **Access levels:** every `Tool` has a `level`; only levels in `mcp_server.ALLOWED_LEVELS` are listed or callable. Today that's `read` only. Plan for editing (next stage): a `edit` level whose tools call the same `project.py` operations as the UI, each followed by `ProjectEditor.commit()` (one undo step each), a checkpoint at the first AI change with "Undo all AI changes", no tool that deletes or overwrites files, saving/exporting only after an in-app confirmation, and exports only to new file names in an approved folder. Raise or batch the 200-step undo history while an AI is connected. Never expose raw ffmpeg arguments or arbitrary paths.
+- **Arguments** are checked by `mcp_server.validate` against each tool's schema (types, enums, ranges, max lengths, unknown keys refused). Keep schemas inside that subset.
+- **Privacy:** tools report paths relative to the gallery folder (`ToolContext.rel`), the folder by name only, and other files by file name only.
+- **Preview image:** the last frame from `PreviewEngine.frameReady` (the composited canvas, no guides or handles).

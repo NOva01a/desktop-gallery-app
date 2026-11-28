@@ -53,6 +53,7 @@ SVG = {
     "folder": '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',
     "folder_open": '<path d="M6 14l1.5-3h14.5l-3 8H3V5a2 2 0 0 1 2-2h4l2 3h7v2"/>',
     "refresh": '<path d="M21 12a9 9 0 1 1-2.6-6.4"/><polyline points="21,3 21,9 15,9"/>',
+    "plug": '<path d="M9 2v5M15 2v5"/><path d="M6 7h12v4a6 6 0 0 1-12 0z"/><path d="M12 17v5"/>',
     "settings": _gear(),
     "edit": '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
     "info": '<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="11"/><line x1="12" y1="8" x2="12" y2="8"/>',

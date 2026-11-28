@@ -1,10 +1,10 @@
 # Checks the app and builds the setup zip on GitHub's Windows machines.
 #
-# - Every push and pull request: runs tools/smoke_test.py and uploads
-#   "Desktop Gallery Setup v<VERSION>.zip" as a download on the run's page
+# - Every push and pull request: runs tools/smoke_test.py and tools/mcp_test.py and uploads
+#   "Desktop Gallery Setup v<version>.zip" as a download on the run's page
 #   (Actions tab -> the run -> Artifacts).
 # - Pushing a tag like v0.6.3: does the same and publishes a GitHub Release
-#   with the zip attached. The tag must match the VERSION file.
+#   with the zip attached. The tag must match __version__ in files/app/dgallery/__init__.py.
 name: Build
 
 on:
@@ -37,14 +37,19 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python tools/smoke_test.py
 
+      - name: AI control (MCP) test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python tools/mcp_test.py
+
       - name: Read version
         id: ver
         shell: pwsh
         run: |
-          $v = (Get-Content VERSION -Raw).Trim()
+          $v = python -c "import sys; sys.path.insert(0, 'files/app'); import dgallery; print(dgallery.__version__)"
           "version=$v" >> $env:GITHUB_OUTPUT
           if ("${{ github.ref_type }}" -eq "tag" -and "${{ github.ref_name }}" -ne "v$v") {
-            Write-Error "Tag ${{ github.ref_name }} doesn't match VERSION ($v). Update VERSION first."
+            Write-Error "Tag ${{ github.ref_name }} doesn't match the app version ($v). Update __version__ in files/app/dgallery/__init__.py first."
             exit 1
           }
 

@@ -163,6 +163,9 @@ Start one with **New video project** in the Edit tab, the **Advanced** button in
 - Photos keep their EXIF data. The orientation is baked in and the tag is reset.
 
 ## Settings (⚙ button or Ctrl+,)
+**AI control**
+- Allow AI apps to connect, the port, the access key, and the setup to copy into an AI app. See [AI control (MCP)](#ai-control-mcp).
+
 **Appearance**
 - **Theme:** Follow Windows, Dark or Light. All icons are recoloured to stay visible in both themes.
 - Start videos and music automatically in the viewer (on / off).
@@ -192,6 +195,28 @@ Both GPU options take effect after restarting the app. If OpenGL doesn't work on
   - If a GPU encoder fails on a particular video, that export is redone on the CPU automatically.
 - **GPU decoding during export:** on by default, and falls back automatically if it doesn't work.
 - **HDR default:** convert to SDR, or keep HDR.
+
+## AI control (MCP)
+AI apps on your PC, such as Claude Desktop, can connect to Desktop Gallery through MCP (Model Context Protocol). In this version they can only **look**: the app state, the video project with its tracks and clips, the media in your gallery folder, and a preview image of the current frame. They **can't** change, save, export or delete anything. Editing tools will come later, with undo and your approval for anything that writes files.
+
+**Turning it on:** **Settings > AI control > Allow AI apps to connect**. It's off until you turn it on.
+
+**Connecting Claude Desktop:**
+1. In Desktop Gallery: **Settings > AI control > Copy setup for Claude Desktop**.
+2. In Claude Desktop: **Settings > Developer > Edit Config**. Paste into `claude_desktop_config.json`. If the file already has `"mcpServers"`, add only the `"desktop-gallery"` entry inside it.
+3. Save and restart Claude Desktop. Desktop Gallery must be running with AI control on.
+
+Other AI apps that connect to MCP servers over HTTP: use **Copy setup for other AI apps** (address `http://127.0.0.1:47615/mcp` plus an `Authorization` header with the access key).
+
+**While it's on**, the top bar shows **AI control on**, **AI connected** or **AI paused**. Click it to pause AI control (connected apps can't use any tools), open the **activity log** (every tool used and every refused request), or turn it off.
+
+**How it's kept safe**
+- Only programs on this PC can connect. The server listens on `127.0.0.1` only, so other devices on your network can't reach it.
+- Every request needs the **access key**. Treat it like a password. **New key** makes a new one and disconnects every app using the old one. Ten wrong keys in a minute lock AI control for a minute.
+- Web pages open in your browser can't talk to it. Requests from web pages, and tricks that make a web address point at your PC, are refused.
+- The AI sees paths **relative to your gallery folder** and only the folder's own name, not your Windows user name or the rest of your disk.
+- File and clip names are sent to the AI as plain data. There's no tool that could act on hidden instructions in them.
+- Every tool runs inside the app, one at a time, alongside your own work, never in the background.
 
 ## Performance notes
 - Folder scans, thumbnails, full-size photo decoding, edit previews and exports all run in the background, so the window stays responsive.
@@ -227,6 +252,10 @@ dgallery/icons.py       SVG line icons recoloured for the theme
 dgallery/favourites.py  favourites (hidden .gallery_favourites.json per folder)
 dgallery/audio_view.py  audio player with waveform for the viewer
 dgallery/waveform.py    audio peak envelopes via QAudioDecoder (cached in cache/waves)
+dgallery/mcp_server.py  AI control: the local MCP server (safety checks, sessions, activity log)
+dgallery/mcp_tools.py   AI control: the tools AI apps can use (read-only)
+dgallery/mcp_ui.py      AI control: top-bar button, activity log window, client setup text
+mcp_bridge.py           lets Claude Desktop (stdio) talk to the running app
 dgallery/gallery_view.py date-grouped thumbnail grid
 dgallery/library.py     folder scanning / EXIF dates
 dgallery/thumbs.py      thumbnail cache + image helpers
