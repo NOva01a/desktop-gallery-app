@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# Installer downloads and installed copies (never commit these)
+.cache/
+python/
+Desktop Gallery/
+
+# Build output from the GitHub Actions workflow
+dist/
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store

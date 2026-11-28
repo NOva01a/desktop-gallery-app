@@ -1,0 +1,78 @@
+# Checks the app and builds the setup zip on GitHub's Windows machines.
+#
+# - Every push and pull request: runs tools/smoke_test.py and uploads
+#   "Desktop Gallery Setup v<VERSION>.zip" as a download on the run's page
+#   (Actions tab -> the run -> Artifacts).
+# - Pushing a tag like v0.6.3: does the same and publishes a GitHub Release
+#   with the zip attached. The tag must match the VERSION file.
+name: Build
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write   # needed to create releases on tags
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12 (same version the installer uses)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install the app's libraries
+        run: python -m pip install -r requirements.txt
+
+      - name: Smoke test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python tools/smoke_test.py
+
+      - name: Read version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = (Get-Content VERSION -Raw).Trim()
+          "version=$v" >> $env:GITHUB_OUTPUT
+          if ("${{ github.ref_type }}" -eq "tag" -and "${{ github.ref_name }}" -ne "v$v") {
+            Write-Error "Tag ${{ github.ref_name }} doesn't match VERSION ($v). Update VERSION first."
+            exit 1
+          }
+
+      - name: Build the setup zip
+        shell: pwsh
+        run: |
+          $name = "Desktop Gallery Setup v${{ steps.ver.outputs.version }}"
+          $dir  = Join-Path "dist" $name
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Copy-Item "Install Desktop Gallery.bat", "requirements.txt", "README.md", "DEVELOPER_NOTES.md" $dir
+          Copy-Item "files" $dir -Recurse
+          Get-ChildItem $dir -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
+          Compress-Archive -Path $dir -DestinationPath "dist/$name.zip" -Force
+          Get-Item "dist/$name.zip" | Select-Object Name, Length
+
+      - name: Upload the zip to this run
+        uses: actions/upload-artifact@v4
+        with:
+          name: Desktop Gallery Setup v${{ steps.ver.outputs.version }}
+          path: dist/*.zip
+
+      - name: Publish a release (tags only)
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem dist/*.zip | Select-Object -First 1
+          gh release create "${{ github.ref_name }}" "$($zip.FullName)" `
+            --title "Desktop Gallery ${{ github.ref_name }}" `
+            --notes "Download **$($zip.Name)**, unzip it and run **Install Desktop Gallery.bat**. No Python install needed."
