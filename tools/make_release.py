@@ -14,6 +14,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import zipfile
@@ -26,6 +27,25 @@ def libs_fingerprint(path: Path) -> str:
     text = path.read_text(encoding="utf-8").replace("\r\n", "\n")
     lines = [ln.strip() for ln in text.split("\n") if ln.strip() and not ln.strip().startswith("#")]
     return hashlib.sha256("\n".join(lines).encode()).hexdigest()[:16]
+
+
+# Commit-message trailers that are bookkeeping, not "what's new" (kept in git, left out of notes).
+TRAILERS = re.compile(r"^\s*(co-authored-by|claude-session|signed-off-by)\s*:", re.I)
+
+
+def clean_notes(msg: str) -> str:
+    """The commit message without trailer lines, for the release page and the app's "What's new"."""
+    lines = [ln for ln in msg.replace("\r\n", "\n").split("\n") if not TRAILERS.match(ln)]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+
+
+def markdown_safe(text: str) -> str:
+    """GitHub hides <words> in release notes as HTML tags; show them as written.
+    Text inside `backticks` is already shown as written, so it's left alone."""
+    parts = text.split("`")
+    for i in range(0, len(parts), 2):          # even parts are outside backticks
+        parts[i] = parts[i].replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return "`".join(parts)
 
 
 def copy_item(src: Path, dst: Path):
@@ -79,7 +99,8 @@ def main():
 
     try:
         notes = subprocess.run(["git", "log", "-1", "--pretty=%B"], capture_output=True, text=True,
-                               check=True).stdout.strip()
+                               check=True).stdout
+        notes = clean_notes(notes)
     except (OSError, subprocess.CalledProcessError):
         notes = ""
     manifest = {**info, "repo": a.repo, "commit": a.commit, "sha256": hashlib.sha256(data).hexdigest(),
@@ -90,7 +111,7 @@ def main():
             + f".\n\n**To install:** download **{setup_zip.name}** below, unzip it and run the setup.\n"
             "(Not \"Source code\": GitHub adds those links to every release; they're the raw project files.)\n"
             "**Already installed?** Use the app's update button instead.\n\n---\n\n")
-    (out / "notes.txt").write_text(head + notes, encoding="utf-8")
+    (out / "notes.txt").write_text(head + markdown_safe(notes), encoding="utf-8")
     shutil.rmtree(kit)
     for p in sorted(out.iterdir()):
         print(f"{p.name}  {p.stat().st_size:,} bytes")
