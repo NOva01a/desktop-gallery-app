@@ -87,8 +87,9 @@ def main():
     (out / "update.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
     kind = "Test build" if a.channel == "test" else "Release"
     head = (f"{kind} {a.version}, build {a.build}" + (f", branch `{a.branch}`" if a.channel == "test" else "")
-            + f".\n\n**To install:** download **{setup_zip.name}**, unzip it and run the setup.\n"
-            "**Already installed?** Use the app's update button.\n\n---\n\n")
+            + f".\n\n**To install:** download **{setup_zip.name}** below, unzip it and run the setup.\n"
+            "(Not \"Source code\": GitHub adds those links to every release; they're the raw project files.)\n"
+            "**Already installed?** Use the app's update button instead.\n\n---\n\n")
     (out / "notes.txt").write_text(head + notes, encoding="utf-8")
     shutil.rmtree(kit)
     for p in sorted(out.iterdir()):

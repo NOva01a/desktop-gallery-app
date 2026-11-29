@@ -24,7 +24,7 @@ concurrency:
 
 env:
   APP_ID: desktop-gallery
-  SETUP_NAME: Desktop Gallery Setup
+  SETUP_NAME: Desktop-Gallery-Setup
   SETUP_TITLE: Desktop Gallery
   APP_REL: files/app
   INCLUDE: Install Desktop Gallery.bat|requirements.txt|README.md|DEVELOPER_NOTES.md|files
@@ -76,18 +76,24 @@ jobs:
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
         run: |
-          if [ "$REF_TYPE" = "tag" ]; then CHANNEL=stable; BRANCH=main; else CHANNEL=test; BRANCH="$REF_NAME"; fi
+          VER="${{ steps.ver.outputs.version }}"
+          if [ "$REF_TYPE" = "tag" ]; then
+            CHANNEL=stable; BRANCH=main; NAME="$SETUP_NAME-v$VER"
+          else
+            CHANNEL=test; BRANCH="$REF_NAME"; NAME="$SETUP_NAME-v$VER-test-build-${{ github.run_number }}"
+          fi
+          echo "NAME=$NAME" >> "$GITHUB_ENV"
           IFS='|' read -ra ITEMS <<< "$INCLUDE"
           python tools/make_release.py --app-id "$APP_ID" --repo "${{ github.repository }}" \
             --version "${{ steps.ver.outputs.version }}" --build "${{ github.run_number }}" \
             --channel "$CHANNEL" --branch "$BRANCH" --commit "${{ github.sha }}" \
-            --setup-name "$SETUP_NAME v${{ steps.ver.outputs.version }}" \
+            --setup-name "$NAME" \
             --app-rel "$APP_REL" --requirements requirements.txt --include "${ITEMS[@]}"
 
       - name: Keep the files with this run
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.SETUP_NAME }} v${{ steps.ver.outputs.version }} build ${{ github.run_number }}
+          name: ${{ env.NAME }}
           path: dist/*
 
       - name: Publish release
