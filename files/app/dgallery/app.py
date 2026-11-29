@@ -68,7 +68,9 @@ class MainWindow(QMainWindow):
 
     def __init__(self, start_folder: str | None = None):
         super().__init__()
-        self.setWindowTitle(APP_NAME)
+        from .updates import version_label
+        self.app_title = f"{APP_NAME} {version_label()}"     # e.g. "Desktop Gallery 0.7.0 (test build 7)"
+        self.setWindowTitle(self.app_title)
         self.setWindowIcon(make_icon())
         self.resize(1440, 920)
         self.settings = QSettings()
@@ -360,7 +362,7 @@ class MainWindow(QMainWindow):
         self.root = os.path.normpath(folder)
         self.settings.setValue("library/root", self.root)
         self.lbl_root.setText(self.root)
-        self.setWindowTitle(f"{APP_NAME} — {self.root}")
+        self.setWindowTitle(f"{self.app_title} — {self.root}")
         self.loader.clear_queue()
         self.rescan()
 
