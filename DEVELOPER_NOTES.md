@@ -96,7 +96,7 @@ Not yet verified on real Windows hardware: GPU encoders (NVENC, Quick Sync, AMF)
 ## Repository and builds
 - The repository root is the setup folder: `Install Desktop Gallery.bat`, `requirements.txt`, the docs and `files\`. The version number is `__version__` in `files/app/dgallery/__init__.py`.
 - `tools/smoke_test.py` imports every module and checks the core project operations (place, split, speed, delete with ripple, save → load). `tools/mcp_test.py` runs the main window offscreen and tests AI control end to end through `mcp_bridge.py`, plus hostile requests. Run both before committing.
-- `.github/workflows/build.yml` runs both tests on Windows for every push and uploads `Desktop Gallery Setup v<version>.zip` to the run (Actions tab → run → Artifacts). Pushing a tag `v<version>` (e.g. `v0.7.0`) also publishes a GitHub Release with the zip attached. Bump `__version__` before tagging.
+- `.github/workflows/build.yml` runs the tests on Windows (smoke, MCP, updater), then `tools/make_release.py` packages `dist/`: the setup zip, `app-update.zip` (just the app folder, top-level `app/`), `update.json` (app, repo, version, build = run number, channel, branch, libraries fingerprint, size, SHA-256, notes) and `notes.txt`. Every branch push republishes the rolling pre-release `test-<branch>`; a tag `v<version>` publishes a normal release. Bump `__version__` before tagging. `build_info.json` is written into the packaged app folder only; source checkouts don't have one, so they can't update themselves.
 - `.gitattributes` keeps `.bat` files at CRLF line endings.
 
 ## AI control (MCP)
@@ -109,3 +109,10 @@ Not yet verified on real Windows hardware: GPU encoders (NVENC, Quick Sync, AMF)
 - **Arguments** are checked by `mcp_server.validate` against each tool's schema (types, enums, ranges, max lengths, unknown keys refused). Keep schemas inside that subset.
 - **Privacy:** tools report paths relative to the gallery folder (`ToolContext.rel`), the folder by name only, and other files by file name only.
 - **Preview image:** the last frame from `PreviewEngine.frameReady` (the composited canvas, no guides or handles).
+
+## In-app updates
+- **Shared files** (identical in Comfy Cleaner and Audio Converter; change them together): `files/app/app_updater.py` (GitHub lookup, checks, staging, roll back), `update_dialog.py` (Qt window, start-up hooks), `update_helper.py` (runs from `<install>/.update` after the app quits: `app` → `app.previous`, staged → `app`, puts the old one back on failure, writes `update-result.json`, restarts the app), `tools/update_test.py`, `tools/make_release.py`. App glue: `dgallery/updates.py` (repo, launch command, settings keys `update/*`).
+- **Channels:** stable = `releases/latest`; test = release tag `test-<branch>` of the branch in `build_info.json`. Updates install only when `build` (the workflow run number) is higher.
+- **Libraries:** `libs` is a fingerprint of `requirements.txt`. If it differs from the installed build's, the updater refuses and points to the full setup (the installer then reinstalls the libraries because its own requirements hash changed).
+- **Checks** (`app_updater`): HTTPS to `ALLOWED_HOSTS` only, redirects re-checked, asset URLs must be under `github.com/<repo>/releases/download/`, size limits, manifest must name this app and repo, SHA-256 + size must match, zip entries must stay under `app/` (no `..`, absolute paths, drive letters, links), staged `build_info.json` must match, every `.py` must compile. The helper only accepts a staged folder inside `<install>/.update` and only restarts a program inside the install folder.
+- **Never** add an MCP tool for updates.

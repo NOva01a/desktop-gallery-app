@@ -36,6 +36,7 @@ class SettingsDialog(QDialog):
         tabs.addTab(self._performance_tab(gl_available), "Performance")
         tabs.addTab(self._export_tab(), "Export")
         tabs.addTab(self._ai_tab(), "AI control")
+        tabs.addTab(self._updates_tab(), "Updates")
         for i in range(tabs.count()):
             if tabs.tabText(i) == page:
                 tabs.setCurrentIndex(i)
@@ -290,6 +291,34 @@ class SettingsDialog(QDialog):
 
     def _show_detected(self, _found):
         self.lbl_detected.setText(self._detected_text())
+
+    # ------------------------------------------------------------------ updates
+    def _updates_tab(self):
+        from .updates import describe_installed
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        g = QGroupBox("Updates")
+        gl = QVBoxLayout(g)
+        info = QLabel(f"Installed: {describe_installed()}\n\n"
+                      "Desktop Gallery can update itself from its GitHub page. It only connects to GitHub when you "
+                      "check (or when you turn on checking at start-up), and installs nothing without your OK. "
+                      "Only the app's own files are replaced: your settings, projects and photos aren't touched, "
+                      "and the previous version is kept so you can go back.")
+        info.setWordWrap(True)
+        gl.addWidget(info)
+        b = QPushButton("Check for updates…")
+        b.setToolTip("Saves these settings, closes this window and opens the updates window\n"
+                     "(choose stable releases or test builds, check, update, or go back a version)")
+        b.clicked.connect(self._open_updates)
+        row = QHBoxLayout(); row.addWidget(b); row.addStretch(1)
+        gl.addLayout(row)
+        lay.addWidget(g)
+        lay.addStretch(1)
+        return w
+
+    def _open_updates(self):
+        self.wants_updates = True
+        self.accept()
 
     # ------------------------------------------------------------------ AI control (MCP)
     def _ai_tab(self):

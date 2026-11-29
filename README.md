@@ -163,6 +163,9 @@ Start one with **New video project** in the Edit tab, the **Advanced** button in
 - Photos keep their EXIF data. The orientation is baked in and the tag is reset.
 
 ## Settings (⚙ button or Ctrl+,)
+**Updates**
+- Shows the installed version and opens the updates window. See [Updates](#updates).
+
 **AI control**
 - Allow AI apps to connect, the port, the access key, and the setup to copy into an AI app. See [AI control (MCP)](#ai-control-mcp).
 
@@ -195,6 +198,23 @@ Both GPU options take effect after restarting the app. If OpenGL doesn't work on
   - If a GPU encoder fails on a particular video, that export is redone on the CPU automatically.
 - **GPU decoding during export:** on by default, and falls back automatically if it doesn't work.
 - **HDR default:** convert to SDR, or keep HDR.
+
+## Updates
+Desktop Gallery can update itself from its GitHub page: **Settings > Updates > Check for updates…**
+
+- **Stable releases** or **Test builds** (the newest build of the branch you installed from, for trying changes before they're released).
+- **Check now** asks GitHub whether there's a newer version and shows what's new. **Update and restart** downloads it, checks it, closes the app, swaps in the new files and starts it again. If you have unsaved work, you're asked first.
+- Only the app's own files (the `app` folder) are replaced. Python, the libraries, your settings, projects, photos and cache aren't touched.
+- The version you had is kept, so **Go back to the previous version** works after an update (and you can go forward again).
+- If a new version needs different libraries, the window says so and links to the full setup instead. Run it and pick the same folder to update in place.
+- **Check for updates when the app starts** is off by default. **Never connect to the internet** turns update checks off completely.
+
+**How it's kept safe**
+- The app only connects to GitHub, over HTTPS with normal certificate checks, and only when you check (or turned on checking at start-up). Nothing about you or your files is sent.
+- The repository is fixed in the app's code. Downloads that come from anywhere else, are bigger than expected, don't match the release's checksum, belong to a different app, or contain files that would land outside the app folder are refused, and nothing changes.
+- The new files are checked before the app closes. If swapping them in fails, the old folder is put back.
+- Older builds are never installed by an update, only by **Go back to the previous version**.
+- Updates are published only by the build on GitHub, from this repository, so the GitHub account's two-factor authentication protects them.
 
 ## AI control (MCP)
 AI apps on your PC, such as Claude Desktop, can connect to Desktop Gallery through MCP (Model Context Protocol). In this version they can only **look**: the app state, the video project with its tracks and clips, the media in your gallery folder, and a preview image of the current frame. They **can't** change, save, export or delete anything. Editing tools will come later, with undo and your approval for anything that writes files.
@@ -256,6 +276,10 @@ dgallery/mcp_server.py  AI control: the local MCP server (safety checks, session
 dgallery/mcp_tools.py   AI control: the tools AI apps can use (read-only)
 dgallery/mcp_ui.py      AI control: top-bar button, activity log window, client setup text
 mcp_bridge.py           lets Claude Desktop (stdio) talk to the running app
+app_updater.py          in-app updates: GitHub release lookup, download checks, staging (shared with other apps)
+update_dialog.py        the Updates window and start-up hooks (shared)
+update_helper.py        swaps the app folder after the app closes; also rolls back (shared)
+dgallery/updates.py     Desktop Gallery's update settings (repository, launch command)
 dgallery/gallery_view.py date-grouped thumbnail grid
 dgallery/library.py     folder scanning / EXIF dates
 dgallery/thumbs.py      thumbnail cache + image helpers

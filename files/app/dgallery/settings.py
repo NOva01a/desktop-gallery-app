@@ -21,6 +21,10 @@ DEFAULTS = {
     "project/last_dir": "",          # where projects were last saved / opened
     "export/out_dir": "",            # default output folder for project exports ("" = next to the project)
     "export/loudnorm": False,        # even out loudness on project export
+    "update/channel": "",            # "stable" / "test"; empty = match the installed build
+    "update/check_on_start": False,  # ask GitHub for a newer version at start-up
+    "update/offline": False,         # never connect to the internet (no update checks at all)
+    "update/last_check": 0,
     "mcp/enabled": False,            # AI control (MCP server): off until the user turns it on
     "mcp/port": 47615,               # local port (127.0.0.1 only)
     "mcp/token": "",                 # access key; made when AI control is first turned on

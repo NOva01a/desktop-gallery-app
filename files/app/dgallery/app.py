@@ -209,6 +209,8 @@ class MainWindow(QMainWindow):
         b_settings.clicked.connect(self.open_settings)
         from .mcp_ui import McpController
         self.mcp = McpController(self)          # AI control (MCP): off unless turned on in Settings
+        from .updates import startup as _update_startup
+        QTimer.singleShot(1000, lambda: _update_startup(self))   # last update's result; optional check
         tl.addWidget(self.tabbar); tl.addStretch(1); tl.addWidget(self.mcp.button); tl.addWidget(b_settings)
 
         central = QWidget()
@@ -335,6 +337,9 @@ class MainWindow(QMainWindow):
             cache.enforce_limit_in_background()
             theme.apply()
             self.project_editor.engine.set_max_side(settings().preview_max_side())
+        if getattr(dlg, "wants_updates", False):
+            from .updates import show
+            QTimer.singleShot(0, lambda: show(self))
 
     def _cache_cleared(self, which: str):
         kinds = ("photo",) if which == "photos" else ("video", "audio")

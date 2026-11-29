@@ -1,10 +1,11 @@
-# Checks the app and builds the setup zip on GitHub's Windows machines.
+# Tests the app on GitHub's Windows machines and publishes it.
 #
-# - Every push and pull request: runs tools/smoke_test.py and tools/mcp_test.py and uploads
-#   "Desktop Gallery Setup v<version>.zip" as a download on the run's page
-#   (Actions tab -> the run -> Artifacts).
-# - Pushing a tag like v0.6.3: does the same and publishes a GitHub Release
-#   with the zip attached. The tag must match __version__ in files/app/dgallery/__init__.py.
+# - Every push to a branch: runs the tests, then publishes the build as the rolling
+#   pre-release "test-<branch>" (the app's "Test builds" update channel).
+# - Pushing a tag like v0.7.0: the same, published as a normal release (the "Stable
+#   releases" channel). The tag must match __version__ in files/app/dgallery/__init__.py.
+# - Pull requests: tests only.
+# Every run also keeps the files under the run's Artifacts.
 name: Build
 
 on:
@@ -15,7 +16,18 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write   # needed to create releases on tags
+  contents: write   # to publish releases
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  APP_ID: desktop-gallery
+  SETUP_NAME: Desktop Gallery Setup
+  SETUP_TITLE: Desktop Gallery
+  APP_REL: files/app
+  INCLUDE: Install Desktop Gallery.bat|requirements.txt|README.md|DEVELOPER_NOTES.md|files
 
 jobs:
   build:
@@ -42,42 +54,58 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python tools/mcp_test.py
 
+      - name: Updater test
+        env:
+          UPDATE_TEST_APP_DIR: files/app
+        run: python tools/update_test.py
+
       - name: Read version
         id: ver
-        shell: pwsh
+        shell: bash
         run: |
-          $v = python -c "import sys; sys.path.insert(0, 'files/app'); import dgallery; print(dgallery.__version__)"
-          "version=$v" >> $env:GITHUB_OUTPUT
-          if ("${{ github.ref_type }}" -eq "tag" -and "${{ github.ref_name }}" -ne "v$v") {
-            Write-Error "Tag ${{ github.ref_name }} doesn't match the app version ($v). Update __version__ in files/app/dgallery/__init__.py first."
+          v=$(python -c "import sys; sys.path.insert(0, 'files/app'); import dgallery; print(dgallery.__version__)")
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.ref_type }}" = "tag" ] && [ "${{ github.ref_name }}" != "v$v" ]; then
+            echo "::error::Tag ${{ github.ref_name }} doesn't match the app version ($v). Update __version__ first."
             exit 1
-          }
+          fi
 
-      - name: Build the setup zip
-        shell: pwsh
+      - name: Package
+        shell: bash
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          $name = "Desktop Gallery Setup v${{ steps.ver.outputs.version }}"
-          $dir  = Join-Path "dist" $name
-          New-Item -ItemType Directory -Force -Path $dir | Out-Null
-          Copy-Item "Install Desktop Gallery.bat", "requirements.txt", "README.md", "DEVELOPER_NOTES.md" $dir
-          Copy-Item "files" $dir -Recurse
-          Get-ChildItem $dir -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
-          Compress-Archive -Path $dir -DestinationPath "dist/$name.zip" -Force
-          Get-Item "dist/$name.zip" | Select-Object Name, Length
+          if [ "$REF_TYPE" = "tag" ]; then CHANNEL=stable; BRANCH=main; else CHANNEL=test; BRANCH="$REF_NAME"; fi
+          IFS='|' read -ra ITEMS <<< "$INCLUDE"
+          python tools/make_release.py --app-id "$APP_ID" --repo "${{ github.repository }}" \
+            --version "${{ steps.ver.outputs.version }}" --build "${{ github.run_number }}" \
+            --channel "$CHANNEL" --branch "$BRANCH" --commit "${{ github.sha }}" \
+            --setup-name "$SETUP_NAME v${{ steps.ver.outputs.version }}" \
+            --app-rel "$APP_REL" --requirements requirements.txt --include "${ITEMS[@]}"
 
-      - name: Upload the zip to this run
+      - name: Keep the files with this run
         uses: actions/upload-artifact@v4
         with:
-          name: Desktop Gallery Setup v${{ steps.ver.outputs.version }}
-          path: dist/*.zip
+          name: ${{ env.SETUP_NAME }} v${{ steps.ver.outputs.version }} build ${{ github.run_number }}
+          path: dist/*
 
-      - name: Publish a release (tags only)
-        if: github.ref_type == 'tag'
+      - name: Publish release
+        if: github.event_name == 'push'
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        shell: pwsh
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          $zip = Get-ChildItem dist/*.zip | Select-Object -First 1
-          gh release create "${{ github.ref_name }}" "$($zip.FullName)" `
-            --title "Desktop Gallery ${{ github.ref_name }}" `
-            --notes "Download **$($zip.Name)**, unzip it and run **Install Desktop Gallery.bat**. No Python install needed."
+          shopt -s nullglob
+          FILES=(dist/*.zip dist/update.json)
+          if [ "$REF_TYPE" = "tag" ]; then
+            gh release create "$REF_NAME" "${FILES[@]}" --title "$SETUP_TITLE $REF_NAME" \
+              --notes-file dist/notes.txt --latest --verify-tag
+          else
+            TAG="test-$(echo "$REF_NAME" | sed -E 's/[^A-Za-z0-9._-]+/-/g; s/^-+|-+$//g')"
+            gh release delete "$TAG" --cleanup-tag --yes 2>/dev/null || true
+            gh release create "$TAG" "${FILES[@]}" --prerelease --latest=false --target "${{ github.sha }}" \
+              --title "$SETUP_TITLE test build ${{ github.run_number }} ($REF_NAME)" --notes-file dist/notes.txt
+          fi
