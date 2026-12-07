@@ -1,10 +1,12 @@
 """Side-panel widgets shared by the photo and video editors."""
 from __future__ import annotations
 
+import re
+
 from PIL import Image
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QIcon, QPixmap
-from PySide6.QtWidgets import (QButtonGroup, QComboBox, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSlider,
+from PySide6.QtWidgets import (QButtonGroup, QComboBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSlider,
                                QToolButton, QVBoxLayout, QWidget)
 
 from . import theme
@@ -75,6 +77,75 @@ FILTER_TIPS = {
 RESET_HINT = "\nDouble-click the slider to reset it."
 
 
+class ValueEdit(QLineEdit):
+    """The value next to a slider: looks like a label; double-click to type a value."""
+    submitted = Signal(str)
+
+    def __init__(self, text=""):
+        super().__init__(text)
+        self.setReadOnly(True)
+        self.setFrame(False)
+        self.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setContextMenuPolicy(Qt.NoContextMenu)
+        self._shown = text
+        self._idle_style()
+        self.editingFinished.connect(self._finish)
+
+    def _idle_style(self):
+        theme.style(self, "QLineEdit{color:@accent_text;background:transparent;border:none;padding:0;}")
+        self._fit()
+
+    def _fit(self):
+        self.setFixedWidth(max(44, self.fontMetrics().horizontalAdvance(self.text() + "000") + 6))
+
+    def show_value(self, text):
+        self._shown = text
+        if self.isReadOnly():
+            self.setText(text)
+            self._fit()
+
+    def mouseDoubleClickEvent(self, ev):
+        if self.isReadOnly():
+            self.setReadOnly(False)
+            self.setFocusPolicy(Qt.StrongFocus)
+            theme.style(self, "QLineEdit{color:@text;background:@surface;border:1px solid @accent_border;"
+                              "border-radius:3px;padding:0 2px;}")
+            self.setFixedWidth(max(64, self.width()))
+            self.setFocus(Qt.MouseFocusReason)
+            self.selectAll()
+            return
+        super().mouseDoubleClickEvent(ev)
+
+    def keyPressEvent(self, ev):
+        if ev.key() == Qt.Key_Escape and not self.isReadOnly():
+            self._end(None)
+            return
+        super().keyPressEvent(ev)
+
+    def _finish(self):
+        if not self.isReadOnly():
+            self._end(self.text())
+
+    def _end(self, typed):
+        self.setReadOnly(True)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.clearFocus()
+        self.setText(self._shown)
+        self._idle_style()
+        self.deselect()
+        if typed is not None:
+            self.submitted.emit(typed)
+
+
+_NUM = re.compile(r"[-+]?\d*[.,]?\d+")
+
+
+def _number(text: str):
+    m = _NUM.search(text or "")
+    return float(m.group(0).replace(",", ".")) if m else None
+
+
 class SliderRow(QWidget):
     changed = Signal(int)
     committed = Signal()
@@ -87,20 +158,37 @@ class SliderRow(QWidget):
         lay.setSpacing(2)
         top = QHBoxLayout()
         self.name = QLabel(label)
-        self.val = QLabel(fmt(default))
-        theme.style(self.val, "color:@accent_text;")
+        self.val = ValueEdit(fmt(default))
+        self.val.submitted.connect(self._typed)
         top.addWidget(self.name); top.addStretch(1); top.addWidget(self.val)
         self.slider = ResetSlider(lo, hi, default)
         full_tip = (tip or label) + RESET_HINT
         self.slider.setToolTip(full_tip)
         self.name.setToolTip(full_tip)
+        self.val.setToolTip("Double-click to type a value, then press Enter (Esc cancels).\n"
+                            f"From {fmt(lo)} to {fmt(hi)}.")
         self.slider.valueChanged.connect(self._ch)
         self.slider.sliderReleased.connect(self.committed)
         lay.addLayout(top)
         lay.addWidget(self.slider)
 
+    def _typed(self, text):
+        """Turn a typed number into a slider position. The shown value is a straight-line function of the
+        slider position (v, v/10, …), so it is worked out from the two ends of the range."""
+        n = _number(text)
+        lo, hi = self.slider.minimum(), self.slider.maximum()
+        a, b = _number(self.fmt(lo)), _number(self.fmt(hi))
+        if n is None or a is None or b is None or a == b:
+            return
+        v = int(round(lo + (n - a) * (hi - lo) / (b - a)))
+        v = max(lo, min(hi, v))
+        if v == self.slider.value():
+            self.val.show_value(self.fmt(v))
+        else:
+            self.slider.setValue(v)       # same path as moving the slider: changed + committed
+
     def _ch(self, v):
-        self.val.setText(self.fmt(v))
+        self.val.show_value(self.fmt(v))
         self.changed.emit(v)
         if not self.slider.isSliderDown():
             self.committed.emit()
@@ -109,7 +197,7 @@ class SliderRow(QWidget):
         self.slider.blockSignals(True)
         self.slider.setValue(int(v))
         self.slider.blockSignals(False)
-        self.val.setText(self.fmt(int(v)))
+        self.val.show_value(self.fmt(int(v)))
 
 
 FILL_MODES = [

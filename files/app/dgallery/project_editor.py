@@ -399,6 +399,8 @@ class Inspector(QTabWidget):
                          (self.chk_snap_guides, "snap_guides")):
             chk.setChecked(opt(key))
             chk.toggled.connect(lambda on, key=key: (set_opt(key, on), self.sync()))
+            if chk is self.chk_snap_canvas:
+                tl.addWidget(section("Snapping"))
             tl.addWidget(chk)
         hint = QLabel("Corners resize, the middle of each side crops, just outside a corner rotates "
                       "(Shift = 45° steps). Hold Alt while dragging to stop snapping.")
@@ -436,7 +438,9 @@ class Inspector(QTabWidget):
         for label, cw, ch in P.CANVAS_PRESETS:
             self.preset.addItem(label, (cw, ch))
         self.preset.addItem("Custom size", None)
-        self.preset.setToolTip("Common video sizes for YouTube, Shorts, Reels, TikTok and Instagram")
+        self.preset.setToolTip("Common video sizes for YouTube, Shorts, Reels, TikTok and Instagram.\n"
+                               "Clips keep their size relative to the canvas height: a landscape clip that fills a\n"
+                               "16:9 canvas still fills the height of a 9:16 one, so you only pick the part to show.")
         self.preset.currentIndexChanged.connect(self._preset_canvas)
         lay.addWidget(self.preset)
         f = QFormLayout()
@@ -1740,6 +1744,9 @@ class ProjectEditor(QWidget):
         self.commit()
 
     def set_canvas(self, w, h):
+        ow, oh = self.project.width, self.project.height
+        if (int(w), int(h)) != (ow, oh):
+            P.rescale_to_canvas(self.project, ow, oh, int(w), int(h))
         self.project.width, self.project.height = int(w), int(h)
         self._canvas_auto = False
         self.commit()

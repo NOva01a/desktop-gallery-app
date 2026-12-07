@@ -28,6 +28,7 @@ FADE_R = 5
 SNAP_PX = 8
 YELLOW = QColor(255, 196, 0)
 CYAN = QColor(0, 200, 235)
+LOCKED = QColor(255, 105, 90)       # selection colour of a clip locked on the canvas
 
 
 class _Strips:
@@ -393,10 +394,17 @@ class TrackArea(QWidget):
             g = QLinearGradient(tr_r.topLeft(), tr_r.topRight())
             g.setColorAt(0, QColor(120, 200, 255, 0)); g.setColorAt(1, QColor(120, 200, 255, 130))
             p.fillRect(tr_r, QBrush(g))
+        if c.locked and c.is_visual and r.width() > 26 and r.height() > 36:
+            # badge in the bottom-left corner of the visible part: locked on the canvas
+            bx = max(r.left(), HEADER_W) + 5
+            badge = QRectF(bx, r.bottom() - 21, 17, 17)
+            p.setPen(Qt.NoPen); p.setBrush(QColor(LOCKED.red(), LOCKED.green(), LOCKED.blue(), 225))
+            p.drawRoundedRect(badge, 4, 4)
+            p.drawPixmap(badge.adjusted(2, 2, -2, -2).toRect(), icons._render("lock", "#ffffff", 26))
         p.restore()
         # outline / selection gizmo
         if selected or linked:
-            col = CYAN if c.sliced else YELLOW
+            col = CYAN if c.sliced else LOCKED if (c.locked and c.is_visual) else YELLOW
             if linked and not selected:
                 col = QColor(col.red(), col.green(), col.blue(), 150)
             p.setPen(QPen(col, 3 if selected else 2))
@@ -407,7 +415,7 @@ class TrackArea(QWidget):
             p.setPen(Qt.NoPen); p.setBrush(col)
             p.drawRoundedRect(QRectF(r.left() - HANDLE + 2, r.top(), HANDLE, r.height()), 3, 3)
             p.drawRoundedRect(QRectF(r.right() - 2, r.top(), HANDLE, r.height()), 3, 3)
-            grip = QColor(0, 60, 80) if c.sliced else QColor(60, 40, 0)
+            grip = QColor(0, 60, 80) if c.sliced else QColor(80, 20, 10) if col == LOCKED else QColor(60, 40, 0)
             p.setPen(QPen(grip, 1.5))
             for gx in (r.left() - HANDLE / 2 + 2, r.right() + HANDLE / 2 - 2):
                 p.drawLine(QPointF(gx, r.center().y() - 7), QPointF(gx, r.center().y() + 7))

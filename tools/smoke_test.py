@@ -75,6 +75,13 @@ with tempfile.TemporaryDirectory() as tmp:
     back = P.Project.load(path)
     check("save -> load keeps the output size", back.output_scale == 200 and back.output_size() == (3840, 2160))
 
+sq = P.Project.new(w=1920, h=1080)
+wide = P.Clip(kind="image", path="x.png", src_w=1920, src_h=1080, start=0.0)
+sq.main_track().clips.append(wide)
+P.rescale_to_canvas(sq, 1920, 1080, 1080, 1920)
+fh = P.clip_layout(wide, 1080, 1920)[1]
+check("switching to portrait keeps the clip filling the height", abs(fh - 1920) < 0.5)
+
 odd = P.Project.new(w=1920, h=976)
 odd.output_scale = 50
 check("output size is rounded to even numbers", odd.output_size() == (960, 488))

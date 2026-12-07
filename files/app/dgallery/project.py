@@ -226,6 +226,25 @@ def set_visible_centre(c: Clip, W: float, H: float, cx: float, cy: float):
     c.y = (cy - ry - H / 2) / H
 
 
+def rescale_to_canvas(project, old_w: float, old_h: float, new_w: float, new_h: float):
+    """After a canvas size change, keep every visual clip the same size relative to the canvas HEIGHT
+    (and its offset from the centre in proportion). A landscape clip that fills a 16:9 canvas still fills
+    the height of a 9:16 one (sides cut off), instead of shrinking to fit the narrow width."""
+    if min(old_w, old_h, new_w, new_h) <= 0:
+        return
+    g = new_h / old_h
+    for c in project.all_clips():
+        if not c.is_visual:
+            continue
+        sw = float(c.src_w or old_w)
+        sh = float(c.src_h or old_h)
+        k_old = min(old_w / sw, old_h / sh)
+        k_new = min(new_w / (c.src_w or new_w), new_h / (c.src_h or new_h))
+        if c.src_w and c.src_h:
+            c.scale = c.scale * k_old * g / k_new
+        c.x = c.x * old_w * g / new_w          # y stays: it is a fraction of the height, which scales by g
+
+
 def fit_clip(c: Clip, W: float, H: float, mode: str = "fit"):
     """Size the visible part to fit inside ('fit') or cover ('fill') the canvas, centred."""
     sw = float(c.src_w or W)
