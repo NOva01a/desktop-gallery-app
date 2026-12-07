@@ -7,6 +7,15 @@ The window has three tabs at the top (switch with Ctrl+1 / 2 / 3):
 - **Edit**: the photo editor, the simple video editor, or a video project (advanced editor). Press **Edit** in the viewer to jump here. You can go back to the Gallery and return to your edit.
 - **Export**: save what you're editing as a video file, with presets and a queue.
 
+## Download
+**[⬇ Go to the Releases page](https://github.com/NOva01a/desktop-gallery-app/releases)**
+
+1. Pick the newest release marked **Latest**. Releases marked **Pre-release** (named *test build*) are for trying out new features and can have bugs.
+2. Under **Assets**, download the zip whose name starts with **Desktop-Gallery-Setup** (for example `Desktop-Gallery-Setup-v0.7.2.zip`). That's the full installer, the one you want the first time.
+   - Skip `app-update.zip` and `update.json`: the app uses those to update itself.
+   - Skip "Source code (zip)" and "Source code (tar.gz)": they're only the source code, for developers.
+3. Unzip it and follow **Installing** below.
+
 ## Installing
 **You don't need to install Python.** Unzip the download and run **`Install Desktop Gallery.bat`**:
 1. Pick a folder. A **`Desktop Gallery`** folder is made inside it (the suggestion is your user's Programs folder; no admin rights are needed).
