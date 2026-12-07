@@ -215,7 +215,9 @@ class ExportPage(QWidget):
         self.settings_box.setVisible(has)
         if kind == "project":
             pr = ed.project
-            self.lbl_what.setText(f"Video project <b>{pr.name}</b> · {pr.width}×{pr.height}, {pr.fps:g} fps · "
+            scaled = "" if pr.output_scale == 100 else \
+                " (output {}×{} at {}%)".format(*pr.output_size(), pr.output_scale)
+            self.lbl_what.setText(f"Video project <b>{pr.name}</b> · {pr.width}×{pr.height}{scaled}, {pr.fps:g} fps · "
                                   f"{_dur(pr.duration())}")
             base = os.path.dirname(pr.path) if pr.path else (settings().get("export/out_dir") or str(Path.home() / "Videos"))
             name = pr.name
@@ -272,7 +274,7 @@ class ExportPage(QWidget):
         warn = []
         if kind == "project":
             pr = ed.project
-            w, h = self._out_size(pr.width, pr.height)
+            w, h = self._out_size(*pr.output_size())
             if pr.background == "transparent" and not FORMAT_ALPHA.get(fmt):
                 warn.append("The canvas background is transparent, but this format can't store transparency: it "
                             "will be black. Choose WebM or MOV to keep it.")
@@ -286,7 +288,9 @@ class ExportPage(QWidget):
             if pr.offline_clips():
                 warn.append(f"{len(pr.offline_clips())} clip(s) point to missing files and will be left out.")
             if not gif:
-                self.res.setItemText(0, f"Same as the project ({pr.width}×{pr.height})")
+                ow, oh = pr.output_size()
+                self.res.setItemText(0, f"Same as the project ({ow}×{oh})" if pr.output_scale == 100 else
+                                     f"Same as the project ({ow}×{oh}, {pr.output_scale}% of the canvas)")
             self._size_info = (w, h)
         elif kind == "video":
             from .editing import free_rotate, geometry_size
@@ -341,7 +345,7 @@ class ExportPage(QWidget):
                     QMessageBox.information(self, "Export", "Mark the part first with I and O on the timeline.")
                     return
                 rng = (ed.mark_in, ed.mark_out)
-            size = self._out_size(pr.width, pr.height)
+            size = self._out_size(*pr.output_size())
 
             def build(workdir, encoder):
                 from .project_export import build as pbuild

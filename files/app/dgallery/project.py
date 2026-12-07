@@ -289,6 +289,7 @@ class Project:
     fps: float = 30.0
     background: str = "black"      # black | color | transparent | blur (blurred copy of the main track)
     bg_color: str = "#000000"
+    output_scale: int = 100        # the exported video is this % of the canvas size (canvas 1920x1080 at 200% -> 3840x2160)
     tracks: list = field(default_factory=list)
     bin: list = field(default_factory=list)       # files added to the project's media list
     path: str | None = None        # the .dgproj file (not saved inside it)
@@ -300,6 +301,12 @@ class Project:
         p.tracks = [Track("video", "Video 2"), Track("video", "Video 1"),
                     Track("audio", "Audio 1"), Track("audio", "Audio 2")]
         return p
+
+    # ---- output size
+    def output_size(self) -> tuple[int, int]:
+        """Size of the finished video: the canvas times output_scale, rounded to even numbers (video encoders need them)."""
+        k = max(10, min(400, int(self.output_scale))) / 100.0
+        return (max(2, int(round(self.width * k / 2.0)) * 2), max(2, int(round(self.height * k / 2.0)) * 2))
 
     # ---- tracks
     def video_tracks(self) -> list[Track]:
@@ -380,7 +387,7 @@ class Project:
                            "id": t.id, "clips": clips})
         return {"app": "Desktop Gallery", "version": VERSION, "name": self.name, "width": self.width,
                 "height": self.height, "fps": self.fps, "background": self.background,
-                "bg_color": self.bg_color, "tracks": tracks,
+                "bg_color": self.bg_color, "output_scale": self.output_scale, "tracks": tracks,
                 "bin": [{"path": p, "rel": rel(p)} for p in self.bin]}
 
     def save(self, path: str | None = None):
@@ -415,6 +422,10 @@ class Project:
         p = Project(name=d.get("name", Path(path).stem), width=int(d.get("width", 1920)),
                     height=int(d.get("height", 1080)), fps=float(d.get("fps", 30.0)),
                     background=d.get("background", "black"), bg_color=d.get("bg_color", "#000000"), path=path)
+        try:
+            p.output_scale = max(10, min(400, int(d.get("output_scale", 100))))
+        except (TypeError, ValueError):
+            p.output_scale = 100
         fields = set(Clip.__dataclass_fields__)
         for td in d.get("tracks", []):
             t = Track(td.get("kind", "video"), td.get("name", ""), hidden=td.get("hidden", False),

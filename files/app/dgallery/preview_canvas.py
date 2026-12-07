@@ -30,6 +30,7 @@ EDITOR_DEFAULTS = {
     "snap_canvas": True, "snap_clips": True, "snap_guides": True,
     "nonuniform": False, "pivot_opposite": False,
     "grid": False, "grid_n": 3, "safe_areas": False, "phone_safe": False,
+    "canvas_lock": False,
 }
 
 

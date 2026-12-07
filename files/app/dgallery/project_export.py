@@ -73,7 +73,9 @@ def build(project: Project, out: str, workdir: str, fmt: str = "mp4", crf: int =
     """Returns (ffmpeg arguments, output duration). Run with cwd=workdir (LUT files live there)."""
     from .encoders import video_codec_args
     from .utils import ffmpeg_exe
-    W, H = even(project.width), even(project.height)
+    # Render straight at the output size (canvas x output scale): everything is placed in fractions of the
+    # canvas, so 200% gets the sources' real detail instead of an enlarged 100% render.
+    W, H = (even(v) for v in project.output_size())
     fr = fps_rational(project.fps)
     total = project.duration()
     if total <= 0:

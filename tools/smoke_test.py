@@ -70,6 +70,14 @@ with tempfile.TemporaryDirectory() as tmp:
     back = P.Project.load(path)
     check("save -> load keeps the clips", len(list(back.all_clips())) == 1)
     check("save -> load keeps the canvas", (back.width, back.height) == (1920, 1080))
+    pr.output_scale = 200
+    pr.save(path)
+    back = P.Project.load(path)
+    check("save -> load keeps the output size", back.output_scale == 200 and back.output_size() == (3840, 2160))
+
+odd = P.Project.new(w=1920, h=976)
+odd.output_scale = 50
+check("output size is rounded to even numbers", odd.output_size() == (960, 488))
 
 print()
 if failures:

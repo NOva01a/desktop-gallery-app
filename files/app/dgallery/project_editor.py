@@ -444,8 +444,33 @@ class Inspector(QTabWidget):
         for sp in (self.cw, self.ch):
             sp.setRange(16, 7680); sp.setSingleStep(2); sp.setSuffix(" px")
             sp.editingFinished.connect(self._custom_canvas)
-        self.cw.setToolTip("Width of the video in pixels"); self.ch.setToolTip("Height of the video in pixels")
+        self.cw.valueChanged.connect(lambda v: self._locked_edit("w", v))
+        self.ch.valueChanged.connect(lambda v: self._locked_edit("h", v))
+        self.cw.setToolTip("Width of the video in pixels.\nWith “Lock aspect ratio” ticked, the height follows.")
+        self.ch.setToolTip("Height of the video in pixels.\nWith “Lock aspect ratio” ticked, the width follows.")
         f.addRow("Width", self.cw); f.addRow("Height", self.ch)
+        self._ratio = 16 / 9               # width / height kept while the lock is on
+        self._known_size = None            # the canvas size the ratio was taken from (or produced by a locked edit)
+        self.chk_ratio = QCheckBox("Lock aspect ratio")
+        self.chk_ratio.setToolTip("Keep the shape of the canvas when you type a new width or height: the other value\n"
+                                 "follows. E.g. 2560×1300 with the width set to 1920 becomes 1920×976.\n"
+                                 "Sizes are rounded to even numbers, which video formats need.")
+        self.chk_ratio.setChecked(opt("canvas_lock"))
+        self.chk_ratio.toggled.connect(self._lock_toggled)
+        f.addRow("", self.chk_ratio)
+        self.out_scale = QSpinBox()
+        self.out_scale.setRange(10, 400); self.out_scale.setSingleStep(25); self.out_scale.setSuffix(" %")
+        self.out_scale.setKeyboardTracking(False)       # apply when Enter is pressed or focus leaves, not per key
+        self.out_scale.setToolTip("Render the finished video at this percentage of the canvas size.\n"
+                                  "100% = the canvas size. 200% doubles the width and height (1920×1080 → 3840×2160),\n"
+                                  "50% halves them. You keep editing on the canvas as it is; only the export changes.\n"
+                                  "Above 100% the clips are rendered at the bigger size, so sharp sources stay sharp.")
+        self.out_scale.valueChanged.connect(self._out_scale)
+        f.addRow("Output size", self.out_scale)
+        self.lbl_out = QLabel()
+        theme.style(self.lbl_out, "color:@dim;")
+        self.lbl_out.setToolTip("Size of the exported video (the canvas times the output size)")
+        f.addRow("", self.lbl_out)
         self.fps = QComboBox()
         for v in (23.976, 24, 25, 29.97, 30, 50, 59.94, 60):
             self.fps.addItem(f"{v:g} fps", float(v))
@@ -524,6 +549,11 @@ class Inspector(QTabWidget):
                  self.preset.count() - 1)
         self.preset.blockSignals(True); self.preset.setCurrentIndex(i); self.preset.blockSignals(False)
         self.cw.setValue(pr.width); self.ch.setValue(pr.height)
+        if self._known_size != (pr.width, pr.height):     # changed by a preset, undo, the first clip …
+            self._known_size = (pr.width, pr.height)
+            self._ratio = pr.width / max(1, pr.height)
+        self.out_scale.setValue(pr.output_scale)
+        self._show_out_size()
         fi = min(range(self.fps.count()), key=lambda k: abs(self.fps.itemData(k) - pr.fps))
         self.fps.blockSignals(True); self.fps.setCurrentIndex(fi); self.fps.blockSignals(False)
         self.bg.blockSignals(True); self.bg.setCurrentIndex(max(0, self.bg.findData(pr.background))); self.bg.blockSignals(False)
@@ -773,7 +803,38 @@ class Inspector(QTabWidget):
             return
         w, h = self.cw.value() // 2 * 2, self.ch.value() // 2 * 2
         if (w, h) != (self.ed.project.width, self.ed.project.height):
+            if self.chk_ratio.isChecked():
+                self._known_size = (w, h)          # keep the original ratio (no drift from rounding)
             self.ed.set_canvas(w, h)
+
+    def _locked_edit(self, which, v):
+        """While the lock is on, typing one side updates the other to keep the shape."""
+        if self._sync_lock or not self.chk_ratio.isChecked():
+            return
+        other = self.ch if which == "w" else self.cw
+        val = v / self._ratio if which == "w" else v * self._ratio
+        val = max(other.minimum(), min(other.maximum(), int(round(val / 2.0)) * 2))
+        other.blockSignals(True); other.setValue(val); other.blockSignals(False)
+        self._show_out_size()
+
+    def _lock_toggled(self, on):
+        set_opt("canvas_lock", on)
+        if on:
+            pr = self.ed.project
+            self._known_size = (pr.width, pr.height)
+            self._ratio = pr.width / max(1, pr.height)
+
+    def _out_scale(self, v):
+        if self._sync_lock or v == self.ed.project.output_scale:
+            return
+        self.ed.project.output_scale = int(v)
+        self.ed.commit()
+
+    def _show_out_size(self):
+        k = self.out_scale.value() / 100.0
+        w = max(2, int(round(self.cw.value() * k / 2.0)) * 2)
+        h = max(2, int(round(self.ch.value() * k / 2.0)) * 2)
+        self.lbl_out.setText(f"Exported at {w} × {h} px" + ("" if self.out_scale.value() != 100 else " (same as the canvas)"))
 
     def _fps(self, _i):
         if not self._sync_lock:
