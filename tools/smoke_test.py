@@ -82,6 +82,13 @@ P.rescale_to_canvas(sq, 1920, 1080, 1080, 1920)
 fh = P.clip_layout(wide, 1080, 1920)[1]
 check("switching to portrait keeps the clip filling the height", abs(fh - 1920) < 0.5)
 
+from dgallery.library import folder_labels, root_of
+labs = folder_labels([os.path.join("D:", "Videos"), os.path.join("E:", "x", "Videos"), os.path.join("E:", "Photos")])
+check("same-named gallery folders get unique labels", sorted(labs.values()) == ["Photos", "Videos", "Videos (2)"])
+check("root_of picks the folder that holds a file",
+      root_of(os.path.join("E:", "Photos", "a", "b.jpg"), list(labs)) == os.path.join("E:", "Photos")
+      and root_of(os.path.join("F:", "c.jpg"), list(labs)) is None)
+
 odd = P.Project.new(w=1920, h=976)
 odd.output_scale = 50
 check("output size is rounded to even numbers", odd.output_size() == (960, 488))

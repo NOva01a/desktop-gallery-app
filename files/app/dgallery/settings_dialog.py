@@ -328,7 +328,8 @@ class SettingsDialog(QDialog):
         g = QGroupBox("AI control (MCP)")
         gl = QVBoxLayout(g)
         info = QLabel("Lets AI apps on this computer, such as Claude Desktop, look at what's open in Desktop "
-                      "Gallery: the video project, its clips, the media in your gallery folder and the preview.\n\n"
+                      "Gallery: the video project, its clips, the media in your gallery folders and the preview.\n"
+                      "Folders are shown to them by name only, never by their full location on your drives.\n\n"
                       "In this version AI apps can only look. They can't change, save, export or delete anything. "
                       "Only apps you give the access key to can connect, and only from this PC.")
         info.setWordWrap(True)

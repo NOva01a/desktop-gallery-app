@@ -3,10 +3,11 @@
 Each handler runs on the Qt main thread (mcp_server makes sure of that) and returns MCP
 tool-result content. Arguments are already checked against the tool's schema.
 
-Privacy: paths are reported relative to the open gallery folder, and only the folder's
-own name is given for the folder itself, so the AI doesn't see the user's Windows user
-name or the rest of the disk layout. Files outside the gallery folder are named by file
-name only.
+Privacy: the user adds folders to the gallery from any drive. The AI only ever sees each
+folder by its own name ("Videos", or "Videos (2)" when two share a name) and paths inside
+it as "<folder name>/sub/file.mp4", so it doesn't see drive letters, the user's Windows
+user name or the rest of the disk layout. Files outside the gallery folders are named by
+file name only. The AI can't add, remove or browse folders.
 """
 from __future__ import annotations
 
@@ -40,20 +41,25 @@ class ToolContext:
 
     # ------------------------------------------------------------ paths
     def rel(self, path: str) -> str | None:
-        """Path relative to the gallery folder, or None if it's outside (or no folder is open)."""
-        root = self.w.root
-        if not root or not path:
+        """"<folder name>/path inside it" for a file in one of the gallery folders, otherwise None."""
+        from .library import root_of
+        if not path or not self.w.roots:
+            return None
+        root = root_of(path, self.w.roots)
+        if root is None:
             return None
         try:
-            a, b = os.path.normcase(os.path.abspath(path)), os.path.normcase(os.path.abspath(root))
-            if os.path.commonpath([a, b]) != b:
-                return None
-        except ValueError:                 # different drives on Windows
+            inner = os.path.relpath(os.path.abspath(path), os.path.abspath(root)).replace("\\", "/")
+        except ValueError:
             return None
-        return os.path.relpath(os.path.abspath(path), os.path.abspath(root)).replace("\\", "/")
+        return f"{self.w.root_labels()[root]}/{inner}"
+
+    def folder_names(self) -> list[str]:
+        labels = self.w.root_labels()
+        return [labels[r] for r in self.w.roots]
 
     def file_info(self, path: str) -> dict:
-        return {"file": os.path.basename(path or ""), "in_gallery_folder": self.rel(path)}
+        return {"file": os.path.basename(path or ""), "in_gallery": self.rel(path)}
 
 
 # =====================================================================================
@@ -77,7 +83,7 @@ def _app_state(ctx: ToolContext, _args) -> dict:
     for it in w.all_items:
         counts[it.kind] = counts.get(it.kind, 0) + 1
     return _json({"app": "Desktop Gallery", "current_tab": tab,
-                  "gallery_folder": os.path.basename(w.root) if w.root else None,
+                  "gallery_folders": ctx.folder_names(),
                   "gallery_counts": counts, "edit_tab": edit,
                   "ai_access": "read-only (this version can't change, save, export or delete anything)"})
 
@@ -158,8 +164,8 @@ def _clip(ctx: ToolContext, args) -> dict:
 
 def _media(ctx: ToolContext, args) -> dict:
     w = ctx.w
-    if not w.root:
-        raise ToolError("No gallery folder is open in Desktop Gallery")
+    if not w.roots:
+        raise ToolError("No folders have been added to the gallery in Desktop Gallery")
     kind = args.get("kind", "all")
     q = (args.get("name_contains") or "").lower()
     offset, limit = args.get("offset", 0), args.get("limit", 50)
@@ -173,7 +179,7 @@ def _media(ctx: ToolContext, args) -> dict:
         if it.duration:
             d["duration"] = R(it.duration)
         out.append(d)
-    return _json({"gallery_folder": os.path.basename(w.root), "total_matching": len(items),
+    return _json({"gallery_folders": ctx.folder_names(), "total_matching": len(items),
                   "offset": offset, "returned": len(out), "items": out})
 
 
@@ -207,8 +213,8 @@ def make_tools(window) -> list[Tool]:
     b = lambda fn: (lambda args: fn(ctx, args))      # noqa: E731
     return [
         Tool("get_app_state", "App state",
-             "What's open in Desktop Gallery: the current tab, the gallery folder name and how many photos, "
-             "videos and audio files it has, and what's open in the Edit tab.",
+             "What's open in Desktop Gallery: the current tab, the names of the folders added to the gallery and "
+             "how many photos, videos and audio files they hold, and what's open in the Edit tab.",
              NOARGS, b(_app_state), LEVEL_READ),
         Tool("get_project", "Video project",
              "The video project in the advanced editor: canvas size and frame rate, duration, playhead, marks, "
@@ -222,7 +228,7 @@ def make_tools(window) -> list[Tool]:
                                          "description": "Clip id from get_project"}}},
              b(_clip), LEVEL_READ),
         Tool("list_media", "Gallery media",
-             "Photos, videos and audio files in the open gallery folder (paths relative to that folder), "
+             "Photos, videos and audio files in the gallery folders (paths as '<folder name>/path inside it'), "
              "newest first, with dates, sizes and lengths. Use offset/limit to page through large folders.",
              {"type": "object", "additionalProperties": False, "properties": {
                  "kind": {"type": "string", "enum": ["all", "photo", "video", "audio"], "default": "all"},

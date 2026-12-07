@@ -323,7 +323,8 @@ class MediaViewer(QWidget):
             inf = self.video.info
             rows += [("Resolution", f"{inf['width']} × {inf['height']}"), ("Duration", fmt_time(inf["duration"], True)),
                      ("Frame rate", f"{inf['fps']:.2f} fps"), ("Audio", "Yes" if inf["has_audio"] else "No")]
-        rows.append(("Album", it.album or "(root)"))
+        rows.append(("Folder", os.path.join(os.path.basename(it.root) or it.root, it.album) if it.root
+                     else (it.album or "(root)")))
         rows.append(("Path", it.path))
         self.info_panel.setText("<br>".join(f"<b style='color:{theme.c('dim')}'>{k}</b><br>{v}<br>" for k, v in rows))
 

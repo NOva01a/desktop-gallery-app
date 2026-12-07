@@ -6,16 +6,17 @@ import os
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, QSize, Qt, QTimer
+from PySide6.QtCore import QItemSelectionModel, QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QKeySequence, QPixmap, QPainter, QShortcut
-from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
-                               QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton,
-                               QSlider, QSplitter, QStackedWidget, QTabBar, QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout,
+                               QLabel, QMainWindow, QMenu, QMessageBox, QPushButton, QSlider, QSplitter,
+                               QStackedWidget, QTabBar, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
+                               QWidget)
 
 from . import icons, theme
 from .editors import PhotoEditor, VideoEditor
 from .gallery_view import GalleryModel, GalleryView, forget_backup_cache, ITEM_ROLE
-from .library import MediaItem, Scanner, _exif_date
+from .library import MediaItem, Scanner, _exif_date, folder_labels, root_of
 from .thumbs import ThumbnailLoader
 from .utils import APP_NAME, has_backup, media_kind, natural_key, restore_backup
 from .viewer import MediaViewer
@@ -26,10 +27,11 @@ QFrame#bar QLabel { color: @text2; }
 QPushButton { background:@surface; color:@text; border:1px solid @border; border-radius:5px; padding:6px 12px; }
 QPushButton:hover { background:@surface_hover; }
 QComboBox { background:@surface; color:@text; border:1px solid @border; border-radius:5px; padding:4px 8px; }
-QListWidget#albums { background:@panel2; color:@text2; border:none; font-size:13px; }
-QListWidget#albums::item { padding:7px 10px; border-radius:5px; }
-QListWidget#albums::item:selected { background:@accent; color:white; }
-QListWidget#albums::item:hover:!selected { background:@hover; }
+QTreeWidget#albums { background:@panel2; color:@text2; border:none; font-size:13px; outline:0; }
+QTreeWidget#albums::item { padding:6px 4px; border-radius:5px; }
+QTreeWidget#albums::item:selected { background:@accent; color:white; }
+QTreeWidget#albums::item:hover:!selected { background:@hover; }
+QTreeWidget#albums::branch { background:@panel2; }
 """
 
 TABS_CSS = """
@@ -74,7 +76,7 @@ class MainWindow(QMainWindow):
         self.setWindowIcon(make_icon())
         self.resize(1440, 920)
         self.settings = QSettings()
-        self.root: str | None = None
+        self.roots: list[str] = []            # the folders added to the gallery (each with its subfolders)
         self.all_items: list[MediaItem] = []
         self.visible_items: list[MediaItem] = []
 
@@ -87,13 +89,20 @@ class MainWindow(QMainWindow):
         bar = QFrame(); bar.setObjectName("bar")
         bl = QHBoxLayout(bar)
         bl.setContentsMargins(10, 6, 10, 6)
-        b_open = QPushButton("Open folder…"); b_open.clicked.connect(self.choose_folder)
-        icons.set_icon(b_open, "folder_open", 18)
-        b_open.setToolTip("Choose a folder of photos, videos and music to browse (Ctrl+O).\n"
-                          "Subfolders are included and shown as albums.")
+        b_open = QPushButton("Add folder…"); b_open.clicked.connect(self.choose_folder)
+        icons.set_icon(b_open, "plus", 18)
+        b_open.setToolTip("Add a folder of photos, videos and music to the gallery (Ctrl+O).\n"
+                          "Add as many folders as you like, from any drive. Their subfolders are included.\n"
+                          "Nothing is copied or moved: the gallery shows the files where they are.")
+        self.b_remove = QPushButton("Remove"); icons.set_icon(self.b_remove, "close", 16)
+        self.b_remove.setToolTip("Take the selected folders off the list (Delete). The files themselves stay\n"
+                                 "where they are on disk; nothing is deleted.\n"
+                                 "Ctrl+click or Shift+click in the list to select several folders.")
+        self.b_remove.clicked.connect(self.remove_selected_folders)
+        self.b_remove.setEnabled(False)
         b_refresh = QPushButton(); icons.set_icon(b_refresh, "refresh", 18)
-        b_refresh.setToolTip("Rescan the folder (F5)"); b_refresh.clicked.connect(self.rescan)
-        self.lbl_root = QLabel("No folder open")
+        b_refresh.setToolTip("Rescan all folders (F5)"); b_refresh.clicked.connect(self.rescan)
+        self.lbl_root = QLabel("No folders added")
         self.cmb_kind = QComboBox()
         for label, k in (("All media", "all"), ("Photos", "photo"), ("Videos", "video"), ("Audio", "audio")):
             self.cmb_kind.addItem(label, k)
@@ -109,14 +118,28 @@ class MainWindow(QMainWindow):
         self.size_slider.setRange(80, 360)
         self.size_slider.setFixedWidth(110)
         self.size_slider.setToolTip("Thumbnail size (Ctrl + mouse wheel)")
-        bl.addWidget(b_open); bl.addWidget(b_refresh); bl.addSpacing(8); bl.addWidget(self.lbl_root, 1)
+        bl.addWidget(b_open); bl.addWidget(self.b_remove); bl.addWidget(b_refresh); bl.addSpacing(8)
+        bl.addWidget(self.lbl_root, 1)
         bl.addWidget(self.cmb_kind); bl.addWidget(self.cmb_group)
         bl.addWidget(QLabel("  Size")); bl.addWidget(self.size_slider)
 
-        self.albums = QListWidget(); self.albums.setObjectName("albums")
-        self.albums.setFixedWidth(230)
-        self.albums.setToolTip("Favourites and albums (the subfolders of the open folder). Click one to show only its items.")
-        self.albums.currentItemChanged.connect(lambda *_: self.apply_filter())
+        self.albums = QTreeWidget(); self.albums.setObjectName("albums")
+        self.albums.setFixedWidth(250)
+        self.albums.setHeaderHidden(True)
+        self.albums.setIndentation(14)
+        self.albums.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.albums.setToolTip("Favourites, the folders you added and their subfolders. Click one to show only its\n"
+                               "items; Ctrl+click or Shift+click to show (or remove) several at once.\n"
+                               "Delete takes the selected folders off the list (the files stay on disk).")
+        self.albums.itemSelectionChanged.connect(self._albums_selected)
+        self.albums.itemExpanded.connect(lambda it: self._expanded.add(it.data(0, Qt.UserRole)))
+        self.albums.itemCollapsed.connect(lambda it: self._expanded.discard(it.data(0, Qt.UserRole)))
+        self.albums.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.albums.customContextMenuRequested.connect(self._albums_menu)
+        self._expanded: set = set()
+        sc_del = QShortcut(QKeySequence(Qt.Key_Delete), self.albums)
+        sc_del.setContext(Qt.WidgetShortcut)
+        sc_del.activated.connect(self.remove_selected_folders)
 
         self.grid = GalleryView(self.model)
         self.grid.openItem.connect(self.open_item)
@@ -128,11 +151,12 @@ class MainWindow(QMainWindow):
 
         self.empty = QWidget()
         el = QVBoxLayout(self.empty)
-        lbl = QLabel("Open a folder of photos, videos and music to get started.\n\nYou can also drag a folder onto this window.")
+        lbl = QLabel("Add a folder of photos, videos and music to get started.\n\n"
+                     "You can add several folders from different drives, or drag folders onto this window.")
         lbl.setAlignment(Qt.AlignCenter); theme.style(lbl, "color:@dim;font-size:15px;")
-        b2 = QPushButton("Open folder…"); b2.clicked.connect(self.choose_folder); b2.setFixedWidth(200)
-        icons.set_icon(b2, "folder_open", 18)
-        b2.setToolTip("Choose a folder of photos, videos and music to browse (Ctrl+O)")
+        b2 = QPushButton("Add folder…"); b2.clicked.connect(self.choose_folder); b2.setFixedWidth(200)
+        icons.set_icon(b2, "plus", 18)
+        b2.setToolTip("Add a folder of photos, videos and music to the gallery (Ctrl+O)")
         el.addStretch(1); el.addWidget(lbl); el.addSpacing(12); el.addWidget(b2, 0, Qt.AlignCenter); el.addStretch(1)
         self.grid_stack = QStackedWidget()
         self.grid_stack.addWidget(self.empty)
@@ -241,9 +265,13 @@ class MainWindow(QMainWindow):
         geo = self.settings.value("window/geometry")
         if geo is not None:
             self.restoreGeometry(geo)
-        folder = start_folder or self.settings.value("library/root")
-        if folder and os.path.isdir(folder):
-            QTimer.singleShot(0, lambda: self.open_folder(folder))
+        if start_folder:                        # e.g. tests: show just this folder, don't change the saved list
+            self.roots = [os.path.normpath(start_folder)]
+            self._save_roots = False
+        else:
+            self.roots = self._load_roots()
+        if self.roots:
+            QTimer.singleShot(0, self._roots_changed)
 
     def _retheme_tabs(self):
         for i, name in enumerate(self._tab_icons):
@@ -353,71 +381,229 @@ class MainWindow(QMainWindow):
         self.grid.viewport().update()
 
     # ------------------------------------------------------------ library
-    def choose_folder(self):
-        d = QFileDialog.getExistingDirectory(self, "Open folder", self.root or str(Path.home() / "Pictures"))
-        if d:
-            self.open_folder(d)
+    _save_roots = True
 
-    def open_folder(self, folder: str):
-        self.root = os.path.normpath(folder)
-        self.settings.setValue("library/root", self.root)
-        self.lbl_root.setText(self.root)
-        self.setWindowTitle(f"{self.app_title} — {self.root}")
+    def _load_roots(self) -> list[str]:
+        import json
+        raw = self.settings.value("library/folders")
+        roots = []
+        if raw:
+            try:
+                roots = [os.path.normpath(r) for r in json.loads(raw) if isinstance(r, str) and r]
+            except (ValueError, TypeError):
+                roots = []
+        elif self.settings.value("library/root"):           # before 0.7.3: one open folder
+            roots = [os.path.normpath(self.settings.value("library/root"))]
+        out = []
+        for r in roots:
+            if os.path.normcase(r) not in {os.path.normcase(x) for x in out}:
+                out.append(r)
+        return out
+
+    def _store_roots(self):
+        import json
+        if self._save_roots:
+            self.settings.setValue("library/folders", json.dumps(self.roots))
+
+    def choose_folder(self):
+        start = self.roots[-1] if self.roots else str(Path.home() / "Pictures")
+        d = QFileDialog.getExistingDirectory(self, "Add a folder to the gallery", start)
+        if d:
+            self.add_folder(d)
+
+    def add_folder(self, folder: str) -> bool:
+        folder = os.path.normpath(folder)
+        if not os.path.isdir(folder):
+            return False
+        inside = root_of(folder, self.roots)
+        if inside is not None:
+            if os.path.normcase(inside) != os.path.normcase(folder):
+                QMessageBox.information(self, "Add folder", f"{folder}\n\nis already in the gallery: it's inside\n"
+                                                            f"{inside}\n\nwhich includes its subfolders.")
+            self._select_root(inside)
+            return False
+        nested = [r for r in self.roots if root_of(r, [folder])]
+        if nested:
+            # the new folder contains folders already on the list: it replaces them
+            self.roots = [r for r in self.roots if r not in nested]
+        self.roots.append(folder)
+        self._pending_select = folder
+        self._roots_changed()
+        return True
+
+    def remove_folders(self, folders):
+        drop = {os.path.normcase(f) for f in folders}
+        self.roots = [r for r in self.roots if os.path.normcase(r) not in drop]
+        self._roots_changed()
+
+    def _selected_roots(self) -> list[str]:
+        out = []
+        for li in self.albums.selectedItems():
+            key = li.data(0, Qt.UserRole)
+            if isinstance(key, tuple) and key[0] == "root" and key[1] not in out:
+                out.append(key[1])
+        return out
+
+    def remove_selected_folders(self):
+        roots = self._selected_roots()
+        if not roots:
+            return
+        names = "\n".join(roots)
+        q = (f"Take {'this folder' if len(roots) == 1 else f'these {len(roots)} folders'} off the gallery list?\n\n"
+             f"{names}\n\nThe files stay where they are on disk; nothing is deleted.")
+        if QMessageBox.question(self, "Remove from the gallery", q) == QMessageBox.Yes:
+            self.remove_folders(roots)
+
+    def _albums_menu(self, pos):
+        li = self.albums.itemAt(pos)
+        if li is None:
+            m = QMenu(self)
+            m.addAction("Add folder…", self.choose_folder)
+            m.exec(self.albums.viewport().mapToGlobal(pos))
+            return
+        if not li.isSelected():
+            self.albums.setCurrentItem(li)
+        key = li.data(0, Qt.UserRole)
+        m = QMenu(self)
+        roots = self._selected_roots()
+        if roots:
+            m.addAction("Remove from the gallery (Delete)" if len(roots) == 1 else
+                        f"Remove {len(roots)} folders from the gallery (Delete)", self.remove_selected_folders)
+        if isinstance(key, tuple):
+            path = key[1] if key[0] == "root" else os.path.join(key[1], key[2])
+            m.addAction("Show in Explorer", lambda: self._show_in_folder(path, select=False))
+        m.addSeparator()
+        m.addAction("Add folder…", self.choose_folder)
+        m.exec(self.albums.viewport().mapToGlobal(pos))
+
+    def _roots_changed(self):
+        self._store_roots()
+        if not self.roots:
+            self.lbl_root.setText("No folders added")
+            self.lbl_root.setToolTip("")
+        elif len(self.roots) == 1:
+            self.lbl_root.setText(self.roots[0])
+            self.lbl_root.setToolTip(self.roots[0])
+        else:
+            self.lbl_root.setText(f"{len(self.roots)} folders")
+            self.lbl_root.setToolTip("\n".join(self.roots))
         self.loader.clear_queue()
+        if not self.roots:
+            self.all_items = []
+            self._rebuild_albums()
+            self.apply_filter()
+            return
         self.rescan()
 
     def rescan(self):
-        if not self.root:
+        if not self.roots:
             return
         self.lbl_scanning.show()
         forget_backup_cache()
         from . import favourites
         favourites.forget_cache()
-        self.scanner.scan(self.root)
+        self.scanner.scan(list(self.roots))
 
-    def _scanned(self, root, items):
-        if root != self.root:
+    def _scanned(self, roots, items):
+        if list(roots) != self.roots:
             return
         self.lbl_scanning.hide()
         self.all_items = items
         self._rebuild_albums()
         self.apply_filter()
 
+    def root_labels(self) -> dict[str, str]:
+        return folder_labels(self.roots)
+
+    def _album_keys(self) -> list:
+        return [li.data(0, Qt.UserRole) for li in self.albums.selectedItems()]
+
+    def _select_root(self, root):
+        for i in range(self.albums.topLevelItemCount()):
+            li = self.albums.topLevelItem(i)
+            if li.data(0, Qt.UserRole) == ("root", root):
+                self.albums.setCurrentItem(li)
+                return
+
+    def _albums_selected(self):
+        self.b_remove.setEnabled(bool(self._selected_roots()))
+        self.apply_filter()
+
     def _rebuild_albums(self):
         from . import favourites
-        cur = self.albums.currentItem().data(Qt.UserRole) if self.albums.currentItem() else None
-        counts: dict[str, int] = {}
+        keep = set(self._album_keys())
+        want = getattr(self, "_pending_select", None)
+        self._pending_select = None
+        if want:
+            keep = {("root", want)}
+        counts: dict = {}
+        root_counts: dict = {}
         for it in self.all_items:
-            counts[it.album] = counts.get(it.album, 0) + 1
+            counts[(it.root, it.album)] = counts.get((it.root, it.album), 0) + 1
+            root_counts[it.root] = root_counts.get(it.root, 0) + 1
         n_fav = sum(1 for it in self.all_items if favourites.is_favourite(it.path))
         self.albums.blockSignals(True)
         self.albums.clear()
-        top = QListWidgetItem(f"All items   ({len(self.all_items)})")
-        top.setData(Qt.UserRole, None)
-        self.albums.addItem(top)
-        fav = QListWidgetItem(f"Favourites   ({n_fav})")
-        fav.setIcon(icons.icon("star_on", "warn"))
-        fav.setData(Qt.UserRole, FAV_KEY)
-        fav.setToolTip("Everything you starred. Click the star on a thumbnail (or press Ctrl+D in the viewer)\n"
-                       "to add or remove a favourite.")
-        self.albums.addItem(fav)
-        sel = fav if cur == FAV_KEY else top
-        for album in sorted(counts, key=natural_key):
-            name = album if album else "(this folder)"
-            li = QListWidgetItem(f"{name}   ({counts[album]})")
-            li.setIcon(icons.icon("folder", "dim"))
-            li.setToolTip(album or self.root)
-            li.setData(Qt.UserRole, album)
-            self.albums.addItem(li)
-            if album == cur:
-                sel = li
-        self.albums.setCurrentItem(sel)
+        top = QTreeWidgetItem([f"All items   ({len(self.all_items)})"])
+        top.setData(0, Qt.UserRole, None)
+        top.setToolTip(0, "Everything in all the folders you added")
+        fav = QTreeWidgetItem([f"Favourites   ({n_fav})"])
+        fav.setIcon(0, icons.icon("star_on", "warn"))
+        fav.setData(0, Qt.UserRole, FAV_KEY)
+        fav.setToolTip(0, "Everything you starred. Click the star on a thumbnail (or press Ctrl+D in the viewer)\n"
+                          "to add or remove a favourite.")
+        self.albums.addTopLevelItem(top)
+        self.albums.addTopLevelItem(fav)
+        labels = self.root_labels()
+        # same-named folders (D:\Videos, E:\Videos): show the folder above too, so you can tell them apart
+        names = [os.path.basename(r).lower() for r in self.roots]
+        shown = {r: (f"{os.path.basename(r)} — {os.path.basename(os.path.dirname(r)) or os.path.dirname(r)}"
+                     if names.count(os.path.basename(r).lower()) > 1 else labels[r]) for r in self.roots}
+        selected = []
+        if None in keep or not keep:
+            selected.append(top)
+        if FAV_KEY in keep:
+            selected.append(fav)
+        for root in sorted(self.roots, key=lambda r: natural_key(shown[r])):
+            missing = not os.path.isdir(root)
+            text = f"{shown[root]}   ({root_counts.get(root, 0)})" + ("   — not found" if missing else "")
+            ri = QTreeWidgetItem([text])
+            ri.setIcon(0, icons.icon("folder", "warn" if missing else "text2"))
+            ri.setData(0, Qt.UserRole, ("root", root))
+            ri.setToolTip(0, root + ("\n\nThis folder can't be found right now (unplugged drive?). "
+                                     "It stays on the list." if missing else
+                                     "\n\nEverything in this folder and its subfolders. Right-click or press "
+                                     "Delete to take it off the list."))
+            f = ri.font(0); f.setBold(True); ri.setFont(0, f)
+            self.albums.addTopLevelItem(ri)
+            if ("root", root) in keep:
+                selected.append(ri)
+            subs = sorted({a for (r, a) in counts if r == root}, key=natural_key)
+            if subs and subs != [""]:
+                for album in subs:
+                    ci = QTreeWidgetItem([f"{album or '(top level)'}   ({counts[(root, album)]})"])
+                    ci.setIcon(0, icons.icon("folder", "dim"))
+                    ci.setData(0, Qt.UserRole, ("dir", root, album))
+                    ci.setToolTip(0, os.path.join(root, album) if album else
+                                  f"{root}\n\nOnly the files directly in this folder, not in its subfolders")
+                    ri.addChild(ci)
+                    if ("dir", root, album) in keep:
+                        selected.append(ci)
+                        self._expanded.add(("root", root))
+            ri.setExpanded(("root", root) in self._expanded)
+        self.albums.clearSelection()
+        for li in selected:
+            li.setSelected(True)
+        if selected:
+            self.albums.setCurrentItem(selected[0], 0, QItemSelectionModel.NoUpdate)
+        else:
+            top.setSelected(True)
         self.albums.blockSignals(False)
+        self.b_remove.setEnabled(bool(self._selected_roots()))
 
     def _favourites_changed(self):
-        cur = self.albums.currentItem().data(Qt.UserRole) if self.albums.currentItem() else None
         self._rebuild_albums()
-        if cur == FAV_KEY:
+        if FAV_KEY in self._album_keys():
             self.apply_filter()
         self.grid.viewport().update()
 
@@ -426,13 +612,19 @@ class MainWindow(QMainWindow):
         kind = self.cmb_kind.currentData()
         group = self.cmb_group.currentData()
         self.settings.setValue("gallery/group", group)
-        album = self.albums.currentItem().data(Qt.UserRole) if self.albums.currentItem() else None
-        items = [it for it in self.all_items
-                 if (kind == "all" or it.kind == kind)
-                 and (album is None or (album == FAV_KEY and favourites.is_favourite(it.path)) or it.album == album)]
+        keys = self._album_keys()
+        show_all = not keys or None in keys
+        fav = FAV_KEY in keys
+        roots = {k[1] for k in keys if isinstance(k, tuple) and k[0] == "root"}
+        dirs = {(k[1], k[2]) for k in keys if isinstance(k, tuple) and k[0] == "dir"}
+
+        def wanted(it):
+            return (show_all or it.root in roots or (it.root, it.album) in dirs
+                    or (fav and favourites.is_favourite(it.path)))
+        items = [it for it in self.all_items if (kind == "all" or it.kind == kind) and wanted(it)]
         self.visible_items = items
         self.model.set_items(items, group)
-        self.grid_stack.setCurrentWidget(self.grid if self.root else self.empty)
+        self.grid_stack.setCurrentWidget(self.grid if self.roots else self.empty)
         n_p = sum(1 for i in items if i.kind == "photo")
         n_v = sum(1 for i in items if i.kind == "video")
         n_a = len(items) - n_p - n_v
@@ -440,18 +632,17 @@ class MainWindow(QMainWindow):
 
     def _make_item(self, path: str, date_from: MediaItem | None = None) -> MediaItem | None:
         kind = media_kind(path)
-        if not kind or not self.root:
-            return None
+        root = root_of(path, self.roots)
+        if not kind or root is None:
+            return None                     # outside the gallery folders
         st = os.stat(path)
         date = (_exif_date(path) if kind == "photo" else None) or (date_from.date if date_from else None) \
             or dt.datetime.fromtimestamp(st.st_mtime)
         try:
-            rel = os.path.relpath(os.path.dirname(path), self.root)
+            rel = os.path.relpath(os.path.dirname(path), root)
         except ValueError:
             return None
-        if rel.startswith(".."):
-            return None                     # outside the open folder
-        return MediaItem(path, kind, date, st.st_size, st.st_mtime, "" if rel == "." else rel)
+        return MediaItem(path, kind, date, st.st_size, st.st_mtime, "" if rel == "." else rel, root=root)
 
     def _insert(self, it: MediaItem):
         self.all_items = [x for x in self.all_items if x.path != it.path] + [it]
@@ -701,10 +892,13 @@ class MainWindow(QMainWindow):
         self.set_tab(self.TAB_EDIT)
         pe.add_files([it.path], None, None)
 
-    def _show_in_folder(self, path):
+    def _show_in_folder(self, path, select=True):
         import subprocess
         if sys.platform == "win32":
-            subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
+            if select:
+                subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
+            else:
+                subprocess.Popen(["explorer", os.path.normpath(path)])
 
     def _revert(self, it: MediaItem):
         if QMessageBox.question(self, "Revert to original", f"Restore the original of {it.name}?") == QMessageBox.Yes:
@@ -723,11 +917,14 @@ class MainWindow(QMainWindow):
                 self.open_project(p)
                 return
             if os.path.isdir(p):
-                self.open_folder(p)
+                folders = [u.toLocalFile() for u in ev.mimeData().urls() if os.path.isdir(u.toLocalFile())]
+                for f in folders:
+                    self.add_folder(f)
                 self.set_tab(self.TAB_GALLERY)
                 return
             if media_kind(p):
-                self.open_folder(os.path.dirname(p))
+                if root_of(p, self.roots) is None:
+                    self.add_folder(os.path.dirname(p))
                 QTimer.singleShot(800, lambda p=p: self._open_path_when_ready(p))
                 return
 

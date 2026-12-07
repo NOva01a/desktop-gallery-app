@@ -1,3 +1,3 @@
 """Desktop Gallery: a Windows photo / video gallery and editor."""
 
-__version__ = "0.7.2"   # also used for release names; GitHub tags must be v<this>
+__version__ = "0.7.3"   # also used for release names; GitHub tags must be v<this>

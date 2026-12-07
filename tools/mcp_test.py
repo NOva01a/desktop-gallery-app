@@ -112,12 +112,12 @@ def run_tests(w, token):
 
     st = text_of(c.call("get_app_state"))
     check("app state: project open in Edit tab", st["edit_tab"]["mode"] == "video_project", st)
-    check("app state: gallery folder is only a name", st["gallery_folder"] == "gallery", st["gallery_folder"])
+    check("app state: gallery folders by name only", st["gallery_folders"] == ["gallery"], st["gallery_folders"])
 
     pr = text_of(c.call("get_project"))
     clips = [cl for t in pr["tracks"] for cl in t["clips"]]
     check("project: one clip", len(clips) == 1, pr)
-    check("project: clip path relative to gallery", clips and clips[0]["in_gallery_folder"] == "album/red.png",
+    check("project: clip path relative to gallery", clips and clips[0]["in_gallery"] == "gallery/album/red.png",
           clips)
     check("project: no full paths anywhere", tempfile.gettempdir() not in json.dumps(pr))
 
@@ -128,7 +128,8 @@ def run_tests(w, token):
 
     media = text_of(c.call("list_media", {"kind": "photo", "limit": 10}))
     check("list media", media["total_matching"] == 2 and {i["path"] for i in media["items"]} ==
-          {"album/red.png", "blue.png"}, media)
+          {"gallery/album/red.png", "gallery/blue.png"}, media)
+    check("list media: no full paths", tempfile.gettempdir() not in json.dumps(media))
     check("list media: name filter", text_of(c.call("list_media", {"name_contains": "BLUE"}))["total_matching"] == 1)
 
     img = c.call("get_preview_image", {"max_size": 256})

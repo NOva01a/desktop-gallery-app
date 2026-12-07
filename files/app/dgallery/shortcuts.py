@@ -7,7 +7,7 @@ SHORTCUTS = [
         ("Ctrl+,", "Settings"),
     ]),
     ("Gallery", [
-        ("Ctrl+O", "Open a folder"),
+        ("Ctrl+O", "Add a folder to the gallery"),
         ("F5", "Rescan the folder"),
         ("Ctrl + mouse wheel", "Thumbnail size"),
         ("Click the star on a thumbnail", "Add to / remove from Favourites"),

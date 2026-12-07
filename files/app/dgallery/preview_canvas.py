@@ -14,9 +14,9 @@ from __future__ import annotations
 import copy
 import math
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
-from PySide6.QtWidgets import QWidget
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen, QPolygonF
+from PySide6.QtWidgets import QToolTip, QWidget
 
 from . import compositor, icons, theme
 from . import project as P
@@ -70,6 +70,19 @@ class PreviewCanvas(QWidget):
             "The mouse wheel zooms the view (Ctrl+= / Ctrl+- / Ctrl+0 to fit). Drag with the right mouse\n"
             "button (or hold Space and drag) to move the view around.")
         theme.changed.connect(self.update)
+
+    def event(self, ev):
+        # Show the (long) help tooltip in the bottom-left corner of the preview, not under the mouse,
+        # so it doesn't cover what you're working on.
+        if ev.type() == QEvent.ToolTip:
+            text = self.toolTip()
+            if text:
+                fm = QFontMetrics(QToolTip.font())
+                th = fm.boundingRect(QRect(0, 0, 4000, 4000), 0, text).height() + 12   # Qt adds ~16 px below pos
+                QToolTip.showText(self.mapToGlobal(QPoint(6, max(0, self.height() - th - 24))), text, self,
+                                  self.rect())
+            return True
+        return super().event(ev)
 
     # ------------------------------------------------------------ view geometry
     def set_image(self, img):

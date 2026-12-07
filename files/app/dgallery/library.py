@@ -22,9 +22,10 @@ class MediaItem:
     date: dt.datetime
     size: int
     mtime: float
-    album: str                   # folder path relative to library root ("" = root)
+    album: str                   # folder path relative to its gallery folder ("" = directly in it)
     duration: float | None = None  # filled in lazily for videos
     extra: dict = field(default_factory=dict)
+    root: str = ""               # the gallery folder (one of the folders added to the gallery) it was found in
 
     @property
     def name(self) -> str:
@@ -74,31 +75,79 @@ def scan_folder(root: str, recursive: bool = True, stop=lambda: False):
                 date = _exif_date(fp)
             if date is None:
                 date = dt.datetime.fromtimestamp(st.st_mtime)
-            items.append(MediaItem(fp, kind, date, st.st_size, st.st_mtime, album))
+            items.append(MediaItem(fp, kind, date, st.st_size, st.st_mtime, album, root=str(root)))
     items.sort(key=lambda it: (it.date, it.path), reverse=True)
     return items
 
 
-class ScanWorker(QObject):
-    finished = Signal(str, list)
+def scan_folders(roots, stop=lambda: False):
+    """Scan every gallery folder (with its subfolders). A file is listed once even if folders overlap."""
+    seen: set[str] = set()
+    items: list[MediaItem] = []
+    for root in roots:
+        if stop():
+            break
+        if not os.path.isdir(root):
+            continue                      # e.g. an unplugged drive: keep it in the list, show nothing
+        for it in scan_folder(root, stop=stop):
+            key = os.path.normcase(it.path)
+            if key not in seen:
+                seen.add(key)
+                items.append(it)
+    items.sort(key=lambda it: (it.date, it.path), reverse=True)
+    return items
 
-    def __init__(self, root: str):
+
+def folder_labels(roots) -> dict[str, str]:
+    """A short, unique display name per gallery folder: its own name ("Videos"), with " (2)" … added
+    when two folders share a name. Also what AI tools see instead of the full path."""
+    out: dict[str, str] = {}
+    used: dict[str, int] = {}
+    for r in roots:
+        base = os.path.basename(os.path.normpath(r)) or os.path.splitdrive(r)[0] or r
+        n = used.get(base.lower(), 0) + 1
+        used[base.lower()] = n
+        out[r] = base if n == 1 else f"{base} ({n})"
+    return out
+
+
+def root_of(path: str, roots) -> str | None:
+    """The gallery folder that contains path (the deepest one if they're nested), or None."""
+    best = None
+    try:
+        a = os.path.normcase(os.path.abspath(path))
+    except (TypeError, ValueError):
+        return None
+    for r in roots:
+        b = os.path.normcase(os.path.abspath(r))
+        try:
+            if os.path.commonpath([a, b]) == b and (best is None or len(b) > len(os.path.abspath(best))):
+                best = r
+        except ValueError:                # different drives on Windows
+            continue
+    return best
+
+
+class ScanWorker(QObject):
+    finished = Signal(object, list)
+
+    def __init__(self, roots):
         super().__init__()
-        self.root = root
+        self.roots = tuple(roots)
         self._stop = False
 
     def stop(self):
         self._stop = True
 
     def run(self):
-        items = scan_folder(self.root, stop=lambda: self._stop)
+        items = scan_folders(self.roots, stop=lambda: self._stop)
         if not self._stop:
-            self.finished.emit(self.root, items)
+            self.finished.emit(self.roots, items)
 
 
 class Scanner(QObject):
     """Runs scans on a background thread; only the newest scan reports back."""
-    scanned = Signal(str, list)
+    scanned = Signal(object, list)        # (tuple of gallery folders, items)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -106,11 +155,11 @@ class Scanner(QObject):
         self._worker: ScanWorker | None = None
         self._old = []
 
-    def scan(self, root: str):
+    def scan(self, roots):
         if self._worker:
             self._worker.stop()
         th = QThread()
-        wk = ScanWorker(root)
+        wk = ScanWorker(roots)
         wk.moveToThread(th)
         th.started.connect(wk.run)
         wk.finished.connect(self._done)
