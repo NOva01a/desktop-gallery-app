@@ -77,6 +77,7 @@ class MainWindow(QMainWindow):
         self.resize(1440, 920)
         self.settings = QSettings()
         self.roots: list[str] = []            # the folders added to the gallery (each with its subfolders)
+        self.hidden: dict[str, set] = {}      # root -> subfolders taken off the list (relative; "" = top level)
         self.all_items: list[MediaItem] = []
         self.visible_items: list[MediaItem] = []
 
@@ -270,6 +271,7 @@ class MainWindow(QMainWindow):
             self._save_roots = False
         else:
             self.roots = self._load_roots()
+            self.hidden = self._load_hidden()
         if self.roots:
             QTimer.singleShot(0, self._roots_changed)
 
@@ -404,6 +406,20 @@ class MainWindow(QMainWindow):
         import json
         if self._save_roots:
             self.settings.setValue("library/folders", json.dumps(self.roots))
+            self.settings.setValue("library/hidden_subfolders",
+                                   json.dumps({r: sorted(v) for r, v in self.hidden.items() if v and r in self.roots}))
+
+    def _load_hidden(self) -> dict:
+        import json
+        try:
+            raw = json.loads(self.settings.value("library/hidden_subfolders") or "{}")
+            return {os.path.normpath(r): {os.path.normpath(x) if x else "" for x in v if isinstance(x, str)}
+                    for r, v in raw.items() if isinstance(v, list)}
+        except (ValueError, TypeError, AttributeError):
+            return {}
+
+    def _is_hidden(self, root, album) -> bool:
+        return os.path.normcase(album) in {os.path.normcase(h) for h in self.hidden.get(root, ())}
 
     def choose_folder(self):
         start = self.roots[-1] if self.roots else str(Path.home() / "Pictures")
@@ -417,6 +433,15 @@ class MainWindow(QMainWindow):
             return False
         inside = root_of(folder, self.roots)
         if inside is not None:
+            rel = os.path.relpath(folder, inside)
+            rel = "" if rel == "." else rel
+            hid = self.hidden.get(inside, set())
+            back = {h for h in hid if os.path.normcase(h) == os.path.normcase(rel) or (not rel) or
+                    os.path.normcase(h).startswith(os.path.normcase(rel) + os.sep)}
+            if back:                          # adding a subfolder that was taken off the list: show it again
+                hid -= back
+                self._roots_changed()
+                return True
             if os.path.normcase(inside) != os.path.normcase(folder):
                 QMessageBox.information(self, "Add folder", f"{folder}\n\nis already in the gallery: it's inside\n"
                                                             f"{inside}\n\nwhich includes its subfolders.")
@@ -434,6 +459,18 @@ class MainWindow(QMainWindow):
     def remove_folders(self, folders):
         drop = {os.path.normcase(f) for f in folders}
         self.roots = [r for r in self.roots if os.path.normcase(r) not in drop]
+        self.hidden = {r: v for r, v in self.hidden.items() if r in self.roots}
+        self._roots_changed()
+
+    def hide_subfolders(self, subs):
+        """Take subfolders ((root, relative path) pairs) off the list. Their files stay on disk."""
+        for root, rel in subs:
+            if root in self.roots:
+                self.hidden.setdefault(root, set()).add(rel)
+        self._roots_changed()
+
+    def show_hidden_subfolders(self, root):
+        self.hidden.pop(root, None)
         self._roots_changed()
 
     def _selected_roots(self) -> list[str]:
@@ -444,15 +481,35 @@ class MainWindow(QMainWindow):
                 out.append(key[1])
         return out
 
+    def _selected_subs(self) -> list[tuple[str, str]]:
+        """Selected subfolder rows, leaving out those whose added folder is selected too."""
+        roots = set(self._selected_roots())
+        out = []
+        for li in self.albums.selectedItems():
+            key = li.data(0, Qt.UserRole)
+            if isinstance(key, tuple) and key[0] == "dir" and key[1] not in roots and key[1:] not in out:
+                out.append(key[1:])
+        return out
+
     def remove_selected_folders(self):
-        roots = self._selected_roots()
-        if not roots:
+        roots, subs = self._selected_roots(), self._selected_subs()
+        if not roots and not subs:
             return
-        names = "\n".join(roots)
-        q = (f"Take {'this folder' if len(roots) == 1 else f'these {len(roots)} folders'} off the gallery list?\n\n"
-             f"{names}\n\nThe files stay where they are on disk; nothing is deleted.")
+        lines = list(roots) + [os.path.join(r, a) if a else f"{r}  (only the files directly in it)" for r, a in subs]
+        n = len(lines)
+        shown = "\n".join(lines[:12]) + (f"\n… and {n - 12} more" if n > 12 else "")
+        q = (f"Take {'this folder' if n == 1 else f'these {n} folders'} off the gallery list?\n\n{shown}\n\n"
+             "The files stay where they are on disk; nothing is deleted.")
+        if subs:
+            q += ("\n\nA removed subfolder only hides its own files, not its subfolders. To bring removed "
+                  "subfolders back, right-click the folder they belong to.")
         if QMessageBox.question(self, "Remove from the gallery", q) == QMessageBox.Yes:
-            self.remove_folders(roots)
+            for r, a in subs:
+                self.hidden.setdefault(r, set()).add(a)
+            if roots:
+                self.remove_folders(roots)
+            else:
+                self._roots_changed()
 
     def _albums_menu(self, pos):
         li = self.albums.itemAt(pos)
@@ -465,13 +522,17 @@ class MainWindow(QMainWindow):
             self.albums.setCurrentItem(li)
         key = li.data(0, Qt.UserRole)
         m = QMenu(self)
-        roots = self._selected_roots()
-        if roots:
-            m.addAction("Remove from the gallery (Delete)" if len(roots) == 1 else
-                        f"Remove {len(roots)} folders from the gallery (Delete)", self.remove_selected_folders)
+        n = len(self._selected_roots()) + len(self._selected_subs())
+        if n:
+            m.addAction("Remove from the list (Delete)" if n == 1 else
+                        f"Remove {n} folders from the list (Delete)", self.remove_selected_folders)
         if isinstance(key, tuple):
             path = key[1] if key[0] == "root" else os.path.join(key[1], key[2])
             m.addAction("Show in Explorer", lambda: self._show_in_folder(path, select=False))
+            nh = len(self.hidden.get(key[1], ()))
+            if nh:
+                m.addAction(f"Show removed subfolders again ({nh})",
+                            lambda r=key[1]: self.show_hidden_subfolders(r))
         m.addSeparator()
         m.addAction("Add folder…", self.choose_folder)
         m.exec(self.albums.viewport().mapToGlobal(pos))
@@ -502,7 +563,7 @@ class MainWindow(QMainWindow):
         forget_backup_cache()
         from . import favourites
         favourites.forget_cache()
-        self.scanner.scan(list(self.roots))
+        self.scanner.scan(list(self.roots), {r: set(v) for r, v in self.hidden.items()})
 
     def _scanned(self, roots, items):
         if list(roots) != self.roots:
@@ -526,7 +587,7 @@ class MainWindow(QMainWindow):
                 return
 
     def _albums_selected(self):
-        self.b_remove.setEnabled(bool(self._selected_roots()))
+        self.b_remove.setEnabled(bool(self._selected_roots() or self._selected_subs()))
         self.apply_filter()
 
     def _rebuild_albums(self):
@@ -573,7 +634,9 @@ class MainWindow(QMainWindow):
             ri.setToolTip(0, root + ("\n\nThis folder can't be found right now (unplugged drive?). "
                                      "It stays on the list." if missing else
                                      "\n\nEverything in this folder and its subfolders. Right-click or press "
-                                     "Delete to take it off the list."))
+                                     "Delete to take it off the list.")
+                          + (f"\n\n{len(self.hidden[root])} subfolder(s) taken off the list. Right-click to "
+                             "show them again." if self.hidden.get(root) else ""))
             f = ri.font(0); f.setBold(True); ri.setFont(0, f)
             self.albums.addTopLevelItem(ri)
             if ("root", root) in keep:
@@ -584,8 +647,10 @@ class MainWindow(QMainWindow):
                     ci = QTreeWidgetItem([f"{album or '(top level)'}   ({counts[(root, album)]})"])
                     ci.setIcon(0, icons.icon("folder", "dim"))
                     ci.setData(0, Qt.UserRole, ("dir", root, album))
-                    ci.setToolTip(0, os.path.join(root, album) if album else
-                                  f"{root}\n\nOnly the files directly in this folder, not in its subfolders")
+                    ci.setToolTip(0, (os.path.join(root, album) if album else
+                                      f"{root}\n\nOnly the files directly in this folder, not in its subfolders")
+                                  + "\n\nRight-click or press Delete to take it off the list (only its own files; "
+                                    "its subfolders stay).")
                     ri.addChild(ci)
                     if ("dir", root, album) in keep:
                         selected.append(ci)
@@ -599,7 +664,7 @@ class MainWindow(QMainWindow):
         else:
             top.setSelected(True)
         self.albums.blockSignals(False)
-        self.b_remove.setEnabled(bool(self._selected_roots()))
+        self.b_remove.setEnabled(bool(self._selected_roots() or self._selected_subs()))
 
     def _favourites_changed(self):
         self._rebuild_albums()
@@ -645,6 +710,8 @@ class MainWindow(QMainWindow):
         return MediaItem(path, kind, date, st.st_size, st.st_mtime, "" if rel == "." else rel, root=root)
 
     def _insert(self, it: MediaItem):
+        if self._is_hidden(it.root, it.album):
+            return
         self.all_items = [x for x in self.all_items if x.path != it.path] + [it]
         self.all_items.sort(key=lambda x: (x.date, x.path), reverse=True)
         self._rebuild_albums()

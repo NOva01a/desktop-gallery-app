@@ -49,7 +49,9 @@ def _exif_date(path: str) -> dt.datetime | None:
     return None
 
 
-def scan_folder(root: str, recursive: bool = True, stop=lambda: False):
+def scan_folder(root: str, recursive: bool = True, stop=lambda: False, hidden=frozenset()):
+    """hidden: subfolders (paths relative to root, os.path.normcase'd; "" = the root itself) whose own
+    files are left out. Their subfolders are still scanned: each folder is hidden on its own."""
     root_p = Path(root)
     items: list[MediaItem] = []
     for dirpath, dirnames, filenames in os.walk(root):
@@ -61,6 +63,8 @@ def scan_folder(root: str, recursive: bool = True, stop=lambda: False):
             dirnames[:] = []
         rel = os.path.relpath(dirpath, root_p)
         album = "" if rel == "." else rel
+        if hidden and os.path.normcase(album) in hidden:
+            continue
         for fn in filenames:
             kind = media_kind(fn)
             if not kind:
@@ -80,8 +84,9 @@ def scan_folder(root: str, recursive: bool = True, stop=lambda: False):
     return items
 
 
-def scan_folders(roots, stop=lambda: False):
-    """Scan every gallery folder (with its subfolders). A file is listed once even if folders overlap."""
+def scan_folders(roots, stop=lambda: False, hidden=None):
+    """Scan every gallery folder (with its subfolders). A file is listed once even if folders overlap.
+    hidden: {root: set of subfolders to leave out} (see scan_folder)."""
     seen: set[str] = set()
     items: list[MediaItem] = []
     for root in roots:
@@ -89,7 +94,8 @@ def scan_folders(roots, stop=lambda: False):
             break
         if not os.path.isdir(root):
             continue                      # e.g. an unplugged drive: keep it in the list, show nothing
-        for it in scan_folder(root, stop=stop):
+        hid = frozenset(os.path.normcase(h) for h in (hidden or {}).get(root, ()))
+        for it in scan_folder(root, stop=stop, hidden=hid):
             key = os.path.normcase(it.path)
             if key not in seen:
                 seen.add(key)
@@ -131,16 +137,17 @@ def root_of(path: str, roots) -> str | None:
 class ScanWorker(QObject):
     finished = Signal(object, list)
 
-    def __init__(self, roots):
+    def __init__(self, roots, hidden=None):
         super().__init__()
         self.roots = tuple(roots)
+        self.hidden = {r: set(v) for r, v in (hidden or {}).items()}
         self._stop = False
 
     def stop(self):
         self._stop = True
 
     def run(self):
-        items = scan_folders(self.roots, stop=lambda: self._stop)
+        items = scan_folders(self.roots, stop=lambda: self._stop, hidden=self.hidden)
         if not self._stop:
             self.finished.emit(self.roots, items)
 
@@ -155,11 +162,11 @@ class Scanner(QObject):
         self._worker: ScanWorker | None = None
         self._old = []
 
-    def scan(self, roots):
+    def scan(self, roots, hidden=None):
         if self._worker:
             self._worker.stop()
         th = QThread()
-        wk = ScanWorker(roots)
+        wk = ScanWorker(roots, hidden)
         wk.moveToThread(th)
         th.started.connect(wk.run)
         wk.finished.connect(self._done)
