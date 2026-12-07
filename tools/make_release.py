@@ -99,7 +99,7 @@ def main():
 
     try:
         notes = subprocess.run(["git", "log", "-1", "--pretty=%B"], capture_output=True, text=True,
-                               check=True).stdout
+                               encoding="utf-8", errors="replace", check=True).stdout   # Windows defaults to cp1252
         notes = clean_notes(notes)
     except (OSError, subprocess.CalledProcessError):
         notes = ""
