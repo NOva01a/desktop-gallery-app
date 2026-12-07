@@ -4,7 +4,7 @@ Writes to dist/:
   <setup name>.zip    the full setup, as before, with build_info.json in the app folder
   app-update.zip      only the app folder (top-level "app/"), for the in-app updater
   update.json         what the updater checks: app, repo, version, build, libraries, size, SHA-256
-  notes.txt           release notes (the commit message)
+  notes.txt           release page text (install instructions)
 
 python tools/make_release.py --app-id desktop-gallery --repo owner/name --version 0.7.0 --build 42
     --channel test --branch mcp --commit <sha> --setup-name "Desktop Gallery Setup v0.7.0"
@@ -34,18 +34,10 @@ TRAILERS = re.compile(r"^\s*(co-authored-by|claude-session|signed-off-by)\s*:", 
 
 
 def clean_notes(msg: str) -> str:
-    """The commit message without trailer lines, for the release page and the app's "What's new"."""
+    """The commit message without trailer lines, for the app's "What's new"."""
     lines = [ln for ln in msg.replace("\r\n", "\n").split("\n") if not TRAILERS.match(ln)]
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
-
-def markdown_safe(text: str) -> str:
-    """GitHub hides <words> in release notes as HTML tags; show them as written.
-    Text inside `backticks` is already shown as written, so it's left alone."""
-    parts = text.split("`")
-    for i in range(0, len(parts), 2):          # even parts are outside backticks
-        parts[i] = parts[i].replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    return "`".join(parts)
 
 
 def copy_item(src: Path, dst: Path):
@@ -110,8 +102,8 @@ def main():
     head = (f"{kind} {a.version}, build {a.build}" + (f", branch `{a.branch}`" if a.channel == "test" else "")
             + f".\n\n**To install:** download **{setup_zip.name}** below, unzip it and run the setup.\n"
             "(Not \"Source code\": GitHub adds those links to every release; they're the raw project files.)\n"
-            "**Already installed?** Use the app's update button instead.\n\n---\n\n")
-    (out / "notes.txt").write_text(head + markdown_safe(notes), encoding="utf-8")
+            "**Already installed?** Use the app's update button instead.\n")
+    (out / "notes.txt").write_text(head, encoding="utf-8")  # commit message stays off the release page
     shutil.rmtree(kit)
     for p in sorted(out.iterdir()):
         print(f"{p.name}  {p.stat().st_size:,} bytes")

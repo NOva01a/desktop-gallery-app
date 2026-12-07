@@ -7,8 +7,7 @@ The window has three tabs at the top (switch with Ctrl+1 / 2 / 3):
 - **Edit**: the photo editor, the simple video editor, or a video project (advanced editor). Press **Edit** in the viewer to jump here. You can go back to the Gallery and return to your edit.
 - **Export**: save what you're editing as a video file, with presets and a queue.
 
-## Download
-**[⬇ Go to the Releases page](https://github.com/NOva01a/desktop-gallery-app/releases)**
+## [⬇ Download: go to the Releases page](https://github.com/NOva01a/desktop-gallery-app/releases)
 
 1. Pick the newest release marked **Latest**. Releases marked **Pre-release** (named *test build*) are for trying out new features and can have bugs.
 2. Under **Assets**, download the zip whose name starts with **Desktop-Gallery-Setup** (for example `Desktop-Gallery-Setup-v0.7.2.zip`). That's the full installer, the one you want the first time.
